@@ -74,15 +74,15 @@ function playRetroSound(type) {
 
   if (type === 'move') {
     osc.type = 'square';
-    osc.frequency.setValueAtTime(440, audioCtx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(660, audioCtx.currentTime + 0.08);
+    osc.frequency.setValueAtTime(480, audioCtx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(760, audioCtx.currentTime + 0.08);
     gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
     osc.start();
     osc.stop(audioCtx.currentTime + 0.08);
   } else if (type === 'notify') {
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(587.33, audioCtx.currentTime);
-    osc.frequency.setValueAtTime(880, audioCtx.currentTime + 0.1);
+    osc.frequency.setValueAtTime(659.25, audioCtx.currentTime);
+    osc.frequency.setValueAtTime(987.77, audioCtx.currentTime + 0.1);
     gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
     osc.start();
     osc.stop(audioCtx.currentTime + 0.22);
@@ -147,7 +147,7 @@ document.getElementById('authForm').onsubmit = async (e) => {
 };
 
 document.getElementById('btnChangeAvatar').onclick = async () => {
-  const icons = ['🖥️', '♟️', '👑', '🤖', '💾', '👾', '🦊', '🐉'];
+  const icons = ['💠', '🐬', '🧊', '🤖', '👑', '🌊', '💎', '🦋'];
   const next = icons[(icons.indexOf(currentUser.avatar) + 1) % icons.length];
   const res = await fetch('/api/avatar', {
     method: 'POST',
@@ -177,26 +177,26 @@ async function loadSocialList() {
     if (r.status === 'blocked' && isSender) {
       blockedIds.add(otherId);
       container.innerHTML += `
-        <div style="display:flex;justify-content:space-between;margin-bottom:4px;color:#800000;">
+        <div class="chat-msg-item" style="display:flex;justify-content:space-between;color:#ff9eb5;">
           <span>🚫 ${otherName} (Blocked)</span>
-          <button class="win98-btn mini" onclick="unblockUser(${otherId})">Gỡ chặn</button>
+          <button class="glass-btn mini" onclick="unblockUser(${otherId})">Gỡ chặn</button>
         </div>`;
     } else if (r.status === 'pending' && !isSender) {
       container.innerHTML += `
-        <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
+        <div class="chat-msg-item" style="display:flex;justify-content:space-between;">
           <span>📩 ${otherAvatar} ${otherName}</span>
           <div>
-            <button class="win98-btn mini" onclick="acceptFriend(${otherId})">Đồng ý</button>
-            <button class="win98-btn mini" onclick="unfriendUser(${otherId})">Từ chối</button>
+            <button class="glass-btn mini primary" onclick="acceptFriend(${otherId})">Đồng ý</button>
+            <button class="glass-btn mini" onclick="unfriendUser(${otherId})">Từ chối</button>
           </div>
         </div>`;
     } else if (r.status === 'accepted') {
       container.innerHTML += `
-        <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
+        <div class="chat-msg-item" style="display:flex;justify-content:space-between;">
           <span>🤝 ${otherAvatar} <b>${otherName}</b></span>
           <div>
-            <button class="win98-btn mini" onclick="unfriendUser(${otherId})">Huỷ KB</button>
-            <button class="win98-btn mini danger" onclick="blockUser(${otherId})">Block</button>
+            <button class="glass-btn mini" onclick="unfriendUser(${otherId})">Huỷ KB</button>
+            <button class="glass-btn mini danger" onclick="blockUser(${otherId})">Block</button>
           </div>
         </div>`;
     }
@@ -276,12 +276,12 @@ socket.on('rooms_update', (rooms) => {
   list.innerHTML = '';
   rooms.forEach((r) => {
     list.innerHTML += `
-      <div style="border-bottom:1px solid #ccc;padding:4px 0;display:flex;justify-content:space-between;align-items:center;">
+      <div class="chat-msg-item" style="display:flex;justify-content:space-between;align-items:center;">
         <div>
-          <b>[${r.id}]</b> ${r.serverRegion}<br/>
+          <b style="color:#38e8ff;">[${r.id}]</b> ${r.serverRegion}<br/>
           <small>⬜ ${r.white} vs ⬛ ${r.black}</small>
         </div>
-        ${!r.isFull ? `<button class="win98-btn mini" onclick="joinRoom('${r.id}')">Vào</button>` : '<span>Full</span>'}
+        ${!r.isFull ? `<button class="glass-btn mini primary" onclick="joinRoom('${r.id}')">Vào</button>` : '<span>Full</span>'}
       </div>`;
   });
 });
@@ -317,7 +317,10 @@ function renderBoard2D(fen) {
       const piece = board[r][c];
       if (piece) {
         const key = piece.color === 'w' ? piece.type.toUpperCase() : piece.type;
-        sqDiv.textContent = pieceUnicode[key];
+        const span = document.createElement('span');
+        span.className = 'piece-anim';
+        span.textContent = pieceUnicode[key];
+        sqDiv.appendChild(span);
       }
 
       sqDiv.onclick = () => onSquareClick(sqName);
@@ -395,29 +398,38 @@ let scene3DInit = false;
 document.getElementById('btnMode2D').onclick = () => {
   document.getElementById('board2DContainer').style.display = 'grid';
   document.getElementById('board3DContainer').style.display = 'none';
+  document.getElementById('btnMode2D').classList.add('active');
+  document.getElementById('btnMode3D').classList.remove('active');
 };
 
 document.getElementById('btnMode3D').onclick = () => {
   document.getElementById('board2DContainer').style.display = 'none';
   const box = document.getElementById('board3DContainer');
   box.style.display = 'block';
+  document.getElementById('btnMode3D').classList.add('active');
+  document.getElementById('btnMode2D').classList.remove('active');
   if (!scene3DInit) {
     scene3DInit = true;
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 1000);
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setSize(420, 420);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(412, 412);
     box.appendChild(renderer.domElement);
 
-    const light = new THREE.DirectionalLight(0xffffff, 1.2);
+    const light = new THREE.DirectionalLight(0x7eeeff, 1.5);
     light.position.set(5, 10, 7);
     scene.add(light);
-    scene.add(new THREE.AmbientLight(0x606060));
+    scene.add(new THREE.AmbientLight(0x1d4ed8, 0.9));
 
     for (let x = 0; x < 8; x++) {
       for (let z = 0; z < 8; z++) {
-        const geo = new THREE.BoxGeometry(1, 0.2, 1);
-        const mat = new THREE.MeshStandardMaterial({ color: (x + z) % 2 === 0 ? 0xf0d9b5 : 0xb58863 });
+        const geo = new THREE.BoxGeometry(1, 0.22, 1);
+        const mat = new THREE.MeshPhysicalMaterial({
+          color: (x + z) % 2 === 0 ? 0xd6f0ff : 0x0077ff,
+          transmission: 0.35,
+          roughness: 0.15,
+          metalness: 0.1
+        });
         const sq = new THREE.Mesh(geo, mat);
         sq.position.set(x - 3.5, 0, z - 3.5);
         scene.add(sq);
@@ -427,15 +439,23 @@ document.getElementById('btnMode3D').onclick = () => {
     camera.lookAt(0, 0, 0);
     function animate() {
       requestAnimationFrame(animate);
-      scene.rotation.y += 0.003;
+      scene.rotation.y += 0.005;
       renderer.render(scene, camera);
     }
     animate();
   }
 };
 
-document.getElementById('chatTabGlobal').onclick = () => { activeChatChannel = 'global'; };
-document.getElementById('chatTabRoom').onclick = () => { activeChatChannel = 'room'; };
+document.getElementById('chatTabGlobal').onclick = () => {
+  activeChatChannel = 'global';
+  document.getElementById('chatTabGlobal').classList.add('active');
+  document.getElementById('chatTabRoom').classList.remove('active');
+};
+document.getElementById('chatTabRoom').onclick = () => {
+  activeChatChannel = 'room';
+  document.getElementById('chatTabRoom').classList.add('active');
+  document.getElementById('chatTabGlobal').classList.remove('active');
+};
 
 document.getElementById('btnSendChat').onclick = () => {
   const input = document.getElementById('chatInput');
@@ -453,7 +473,7 @@ document.getElementById('btnSendChat').onclick = () => {
 socket.on('receive_chat', (msg) => {
   if (blockedIds.has(msg.senderId)) return;
   const box = document.getElementById('chatMessages');
-  box.innerHTML += `<div><small>[${msg.time}]</small> ${msg.senderAvatar} <b>${msg.senderName}:</b> ${msg.text}</div>`;
+  box.innerHTML += `<div class="chat-msg-item"><small style="color:#7dd3fc;">[${msg.time}]</small> ${msg.senderAvatar} <b>${msg.senderName}:</b> ${msg.text}</div>`;
   box.scrollTop = box.scrollHeight;
 });
 
