@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>chess98 - Online Multiplayer Chess</title>
+  <link href="https://fonts.cdnfonts.com/css/futura-pt" rel="stylesheet">
+  <link rel="stylesheet" href="style.css" />
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+  <div id="authModal" class="win98-modal">
+    <div class="win98-window" style="width: 400px;">
+      <div class="win98-titlebar">
+        <span>🖥️ chess98.exe - <span data-i18n="auth_title">Đăng nhập hệ thống</span></span>
+        <select id="langSelectAuth" class="win98-select-mini">
+          <option value="vi">Tiếng Việt</option>
+          <option value="en">English</option>
+          <option value="th">ไทย (Thai)</option>
+          <option value="ja">日本語 (Nihongo)</option>
+        </select>
+      </div>
+      <div class="win98-body">
+        <div class="win98-tabs">
+          <button id="tabLogin" class="win98-btn active" data-i18n="login">Đăng nhập</button>
+          <button id="tabRegister" class="win98-btn" data-i18n="register">Đăng ký</button>
+        </div>
+
+        <form id="authForm">
+          <div class="form-row">
+            <label data-i18n="username">Tên tài khoản:</label>
+            <input type="text" id="authUsername" class="win98-input" required />
+          </div>
+          <div class="form-row">
+            <label data-i18n="password">Mật khẩu:</label>
+            <input type="password" id="authPassword" class="win98-input" required />
+          </div>
+
+          <div id="registerFields" style="display: none;">
+            <div class="form-row">
+              <label data-i18n="dob">Ngày sinh:</label>
+              <input type="date" id="authDob" class="win98-input" />
+            </div>
+            <div class="form-row">
+              <label data-i18n="gender">Bản dạng giới (5):</label>
+              <select id="authGender" class="win98-input">
+                <option value="male" data-i18n="g_male">Nam (Male)</option>
+                <option value="female" data-i18n="g_female">Nữ (Female)</option>
+                <option value="non-binary" data-i18n="g_nb">Phi nhị nguyên (Non-binary)</option>
+                <option value="transgender" data-i18n="g_trans">Chuyển giới (Transgender)</option>
+                <option value="other" data-i18n="g_other">Khác (Other)</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label data-i18n="avatar">Chọn Avatar:</label>
+              <select id="authAvatar" class="win98-input">
+                <option value="🖥️">🖥️ PC 98</option>
+                <option value="♟️">♟️ Quân Tốt</option>
+                <option value="👑">👑 Vương Miện</option>
+                <option value="🤖">🤖 Bot 98</option>
+                <option value="💾">💾 Đĩa Mềm</option>
+                <option value="👾">👾 Retro Alien</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="authError" class="error-text"></div>
+          <button type="submit" class="win98-btn primary full-width" data-i18n="connect_server">Kết nối máy chủ</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div id="desktop" style="display: none;">
+    <div class="top-bar win98-panel">
+      <div class="user-badge">
+        <span id="myAvatarDisplay" class="avatar-box" title="Đổi Avatar">🖥️</span>
+        <div>
+          <strong id="myUsernameDisplay">Player</strong>
+          <span class="elo-tag">Elo: <b id="myEloDisplay">1200</b></span>
+        </div>
+        <button id="btnChangeAvatar" class="win98-btn small" data-i18n="change_avatar">Đổi Avatar</button>
+      </div>
+
+      <div class="server-controls">
+        <label>Server:</label>
+        <select id="serverSelect" class="win98-input">
+          <option value="ASIA-VN">ASIA-VN (Hanoi)</option>
+          <option value="ASIA-TH">ASIA-TH (Bangkok)</option>
+          <option value="ASIA-JP">ASIA-JP (Tokyo)</option>
+          <option value="GLOBAL-US">GLOBAL-US (Render)</option>
+        </select>
+
+        <select id="langSelectMain" class="win98-input">
+          <option value="vi">Tiếng Việt</option>
+          <option value="en">English</option>
+          <option value="th">ไทย</option>
+          <option value="ja">日本語</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="main-grid">
+      <div class="win98-window">
+        <div class="win98-titlebar"><span>🌐 <span data-i18n="lobby">Sảnh Server & Phòng</span></span></div>
+        <div class="win98-body">
+          <div class="create-room-box">
+            <label data-i18n="clock_mode">Chế độ đồng hồ:</label>
+            <select id="clockModeSelect" class="win98-input">
+              <option value="auto" data-i18n="clock_auto">Tự động chuyển lượt</option>
+              <option value="manual" data-i18n="clock_manual">Thủ công (Bấm tay)</option>
+            </select>
+            <button id="btnCreateRoom" class="win98-btn primary full-width" data-i18n="create_room">+ Tạo phòng đấu Online</button>
+          </div>
+          <hr class="win98-hr" />
+          <div class="section-title" data-i18n="active_rooms">Phòng đang mở:</div>
+          <div id="roomList" class="scroll-box"></div>
+        </div>
+      </div>
+
+      <div class="win98-window board-window">
+        <div class="win98-titlebar">
+          <span>♟️ chess98 - <span id="roomTitle">Chưa vào phòng</span></span>
+          <div>
+            <button id="btnMode2D" class="win98-btn mini active">2D</button>
+            <button id="btnMode3D" class="win98-btn mini">3D Detail</button>
+          </div>
+        </div>
+        <div class="win98-body center-col">
+          <div class="clock-bar">
+            <span id="blackPlayerLabel">⬛ Black: ---</span>
+            <span id="blackClock" class="digital-clock">10:00</span>
+          </div>
+
+          <div id="board2DContainer" class="board-2d"></div>
+          <div id="board3DContainer" class="board-3d" style="display: none;"></div>
+
+          <div class="clock-bar">
+            <span id="whitePlayerLabel">⬜ White: ---</span>
+            <span id="whiteClock" class="digital-clock">10:00</span>
+          </div>
+
+          <div class="match-controls">
+            <button id="btnManualClock" class="win98-btn" style="display: none;" data-i18n="press_clock">⏱️ Bấm đồng hồ</button>
+            <button id="btnOfferDraw" class="win98-btn" data-i18n="offer_draw">🤝 Đề nghị hoà</button>
+            <button id="btnResign" class="win98-btn danger" data-i18n="resign">🏳️ Đầu hàng</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="win98-window">
+        <div class="win98-titlebar"><span>💬 <span data-i18n="social_chat">Cộng đồng & Chat 2 chiều</span></span></div>
+        <div class="win98-body">
+          <div class="friend-add-row">
+            <input type="text" id="friendSearchInput" class="win98-input" placeholder="Nhập tên người chơi..." />
+            <button id="btnAddFriend" class="win98-btn" data-i18n="add_friend">+ Kết bạn</button>
+          </div>
+
+          <div id="socialList" class="scroll-box small-box"></div>
+
+          <hr class="win98-hr" />
+          <div class="chat-tabs">
+            <button id="chatTabGlobal" class="win98-btn mini active">Server Chat</button>
+            <button id="chatTabRoom" class="win98-btn mini">Room Chat</button>
+          </div>
+          <div id="chatMessages" class="chat-box"></div>
+          <div class="chat-input-row">
+            <input type="text" id="chatInput" class="win98-input" placeholder="Nhập tin nhắn..." />
+            <button id="btnSendChat" class="win98-btn" data-i18n="send">Gửi</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="win98-taskbar">
+      <button class="win98-btn start-btn"><b>⊞ Start</b></button>
+      <div class="task-item">chess98.exe [Online]</div>
+      <div id="taskbarClock" class="taskbar-tray">21:17</div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
