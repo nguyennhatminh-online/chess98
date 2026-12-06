@@ -34,7 +34,7 @@ app.post('/api/register', async (req, res) => {
 
   try {
     const hash = await bcrypt.hash(password, 10);
-    const userAvatar = avatar || '🖥️';
+    const userAvatar = avatar || '💠';
     db.run(
       `INSERT INTO users (username, password_hash, dob, gender, avatar, elo) VALUES (?, ?, ?, ?, ?, 1200)`,
       [username.trim(), hash, dob, gender, userAvatar],
@@ -414,5 +414,5 @@ function serializeRoom(room) {
 
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => {
-  console.log(`chess98 Web Service running on port ${PORT}`);
+  console.log(`chess98 Liquid Glass Service running on port ${PORT}`);
 });

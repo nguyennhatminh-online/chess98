@@ -12,7 +12,7 @@ db.serialize(() => {
       password_hash TEXT NOT NULL,
       dob TEXT NOT NULL,
       gender TEXT NOT NULL,
-      avatar TEXT DEFAULT '🖥️',
+      avatar TEXT DEFAULT '💠',
       elo INTEGER DEFAULT 1200,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
