@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>chess98 — Liquid Glass Edition</title>
+  <title>chess98 — Liquid Glass Edition v3</title>
   <link href="https://fonts.cdnfonts.com/css/futura-pt" rel="stylesheet">
   <link rel="stylesheet" href="style.css" />
   <script src="/socket.io/socket.io.js"></script>
@@ -11,7 +11,6 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 </head>
 <body>
-  <!-- NỀN ĐỘNG LIQUID BLOBS & SÓNG XANH LAM -->
   <div class="liquid-bg">
     <div class="blob blob-1"></div>
     <div class="blob blob-2"></div>
@@ -20,8 +19,7 @@
     <div class="grid-overlay"></div>
   </div>
 
-  <!-- LOGO 98 CỐ ĐỊNH Ở GÓC TRÊN BÊN TRÁI -->
-  <div class="logo-98-corner">
+  <div class="logo-98-corner" onclick="toggleSoundMute()">
     <div class="logo-98-orb">
       <span class="logo-98-num">98</span>
       <div class="logo-98-ring"></div>
@@ -29,11 +27,10 @@
     </div>
     <div class="logo-98-text">
       <span class="brand-main">chess<b>98</b></span>
-      <span class="brand-sub">LIQUID OS</span>
+      <span class="brand-sub" id="soundStatusLabel">LIQUID OS • SFX ON</span>
     </div>
   </div>
 
-  <!-- MÀN HÌNH ĐĂNG NHẬP / ĐĂNG KÝ LIQUID GLASS -->
   <div id="authModal" class="glass-modal">
     <div class="glass-panel auth-card animate-float-in">
       <div class="glass-header">
@@ -97,14 +94,22 @@
     </div>
   </div>
 
-  <!-- KHÔNG GIAN LÀM VIỆC CHÍNH LIQUID GLASS -->
+  <div id="profileModal" class="glass-modal" style="display: none;">
+    <div class="glass-panel auth-card animate-float-in">
+      <div class="glass-header">
+        <span>🪪 Hồ sơ người chơi</span>
+        <button id="btnCloseProfile" class="glass-btn mini">✕</button>
+      </div>
+      <div id="profileModalBody" class="glass-body"></div>
+    </div>
+  </div>
+
   <div id="desktop" style="display: none;">
-    <!-- THANH ĐIỀU HƯỚNG TRÊN CÙNG (DỊCH SANG PHẢI ĐỂ CHỪA LOGO 98 GÓC TRÁI) -->
     <header class="top-bar glass-panel slide-down-anim">
       <div class="user-badge">
         <span id="myAvatarDisplay" class="avatar-orb" title="Đổi Avatar">💠</span>
         <div class="user-meta">
-          <strong id="myUsernameDisplay">Player</strong>
+          <strong id="myUsernameDisplay" class="clickable-name" onclick="openUserProfile(currentUser.username)">Player</strong>
           <span class="elo-pill">ELO <b id="myEloDisplay">1200</b></span>
         </div>
         <button id="btnChangeAvatar" class="glass-btn small" data-i18n="change_avatar">Đổi Avatar</button>
@@ -129,46 +134,95 @@
       </div>
     </header>
 
-    <!-- BỐ CỤC 3 CỘT KÍNH LỎNG -->
     <main class="main-grid">
-      <!-- CỘT TRÁI: SẢNH SERVER & PHÒNG -->
       <section class="glass-panel card-stagger-1">
         <div class="glass-header">
           <span>🌐 <span data-i18n="lobby">Sảnh Server & Phòng</span></span>
         </div>
         <div class="glass-body">
           <div class="create-room-box">
-            <label data-i18n="clock_mode">Chế độ đồng hồ:</label>
+            <label>Chế độ tính điểm:</label>
+            <select id="ratedModeSelect" class="glass-input">
+              <option value="rated">Rated (Tính Elo)</option>
+              <option value="non-rating">Non-Rating (Không trao đổi Elo)</option>
+            </select>
+
+            <label style="margin-top:6px;" data-i18n="clock_mode">Chế độ đồng hồ:</label>
             <select id="clockModeSelect" class="glass-input">
               <option value="auto" data-i18n="clock_auto">Tự động chuyển lượt</option>
               <option value="manual" data-i18n="clock_manual">Thủ công (Bấm tay)</option>
             </select>
+
+            <div class="time-config-grid">
+              <div>
+                <label>Giờ (10s - 24h):</label>
+                <select id="baseTimeSelect" class="glass-input">
+                  <option value="10">10 giây</option>
+                  <option value="60">1 phút</option>
+                  <option value="180">3 phút</option>
+                  <option value="600" selected>10 phút</option>
+                  <option value="1800">30 phút</option>
+                  <option value="3600">1 giờ</option>
+                  <option value="21600">6 giờ</option>
+                  <option value="86400">24 giờ</option>
+                </select>
+              </div>
+              <div>
+                <label>Increment (1-600s):</label>
+                <input type="number" id="incrementInput" class="glass-input" min="0" max="600" value="5" />
+              </div>
+              <div>
+                <label>Delay (1-60s):</label>
+                <input type="number" id="delayInput" class="glass-input" min="0" max="60" value="2" />
+              </div>
+            </div>
+
             <button id="btnCreateRoom" class="glass-btn primary full-width ripple-btn" data-i18n="create_room">+ Tạo phòng đấu Online</button>
+            <button id="btnPlayStockfish19" class="glass-btn full-width" style="margin-top:6px;">🐟 Đấu Bot Stockfish 19</button>
           </div>
+
           <div class="glass-divider"></div>
           <div class="section-title" data-i18n="active_rooms">Phòng đang mở:</div>
           <div id="roomList" class="scroll-box"></div>
         </div>
       </section>
 
-      <!-- CỘT GIỮA: BÀN CỜ 2D / 3D SIÊU CHI TIẾT -->
       <section class="glass-panel board-window card-stagger-2">
         <div class="glass-header">
           <span>♟️ <span id="roomTitle">Chưa vào phòng</span></span>
           <div class="mode-switch">
             <button id="btnMode2D" class="glass-btn mini active">2D Glass</button>
-            <button id="btnMode3D" class="glass-btn mini">3D Hologram</button>
+            <button id="btnMode3D" class="glass-btn mini">3D Sculpted</button>
           </div>
         </div>
+
         <div class="glass-body center-col">
           <div class="clock-bar">
             <span id="blackPlayerLabel">⬛ Black: ---</span>
             <span id="blackClock" class="digital-clock">10:00</span>
           </div>
 
-          <div class="board-stage">
-            <div id="board2DContainer" class="board-2d"></div>
-            <div id="board3DContainer" class="board-3d" style="display: none;"></div>
+          <div class="board-eval-wrapper">
+            <div class="eval-sidebar">
+              <div id="materialAdvantageBadge" class="material-badge">⚖️ 0.0</div>
+              <div class="cp-bar-track" title="Thang đánh giá Centipawns Stockfish 19">
+                <div id="cpBarFill" class="cp-bar-fill" style="height: 50%;"></div>
+              </div>
+              <div id="cpScoreLabel" class="cp-score-label">0 cp</div>
+            </div>
+
+            <div class="board-stage">
+              <div id="board2DContainer" class="board-2d"></div>
+              <div id="board3DContainer" class="board-3d" style="display: none;"></div>
+            </div>
+          </div>
+
+          <div id="captureTray" class="capture-tray closed">
+            <div class="tray-header">
+              <span>📦 Ngăn đựng quân bị ăn</span>
+              <span id="trayStateBadge">Đóng</span>
+            </div>
+            <div id="capturedPiecesList" class="tray-pieces"></div>
           </div>
 
           <div class="clock-bar">
@@ -180,11 +234,19 @@
             <button id="btnManualClock" class="glass-btn pulse-glow" style="display: none;" data-i18n="press_clock">⏱️ Bấm đồng hồ</button>
             <button id="btnOfferDraw" class="glass-btn" data-i18n="offer_draw">🤝 Đề nghị hoà</button>
             <button id="btnResign" class="glass-btn danger" data-i18n="resign">🏳️ Đầu hàng</button>
+            <button id="btnAnalyzeMatch" class="glass-btn" onclick="runPostMatchAnalysis()">📊 Phân tích Stockfish</button>
+          </div>
+
+          <div id="analysisPanel" class="analysis-panel" style="display: none;">
+            <div class="analysis-header">
+              <b>📊 Phân tích ván đấu (Stockfish 19: Brilliant → Blunder)</b>
+              <button class="glass-btn mini" onclick="document.getElementById('analysisPanel').style.display='none'">Ẩn</button>
+            </div>
+            <div id="analysisMovesList" class="analysis-list"></div>
           </div>
         </div>
       </section>
 
-      <!-- CỘT PHẢI: CỘNG ĐỒNG & CHAT 2 CHIỀU -->
       <section class="glass-panel card-stagger-3">
         <div class="glass-header">
           <span>💬 <span data-i18n="social_chat">Cộng đồng & Chat 2 chiều</span></span>
@@ -211,9 +273,8 @@
       </section>
     </main>
 
-    <!-- DOCK KÍNH LỎNG DƯỚI CÙNG -->
     <footer class="glass-dock">
-      <div class="dock-pill">💠 chess98 Liquid Engine v2.0 • Azure Blue</div>
+      <div class="dock-pill">💠 chess98 Liquid Engine v3.0 • Stockfish 19</div>
       <div id="taskbarClock" class="dock-clock">21:53</div>
     </footer>
   </div>
