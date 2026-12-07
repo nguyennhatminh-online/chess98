@@ -1,7 +1,7 @@
 {
   "name": "chess98",
-  "version": "2.0.0",
-  "description": "Liquid Glass 98 Multiplayer Chess Web Service with Azure Blue Theme & Heavy Animations",
+  "version": "3.0.0",
+  "description": "Liquid Glass 98 Multiplayer Chess Web Service with Stockfish 19, 3D Sculpted Pieces, Capture Tray & Move Analysis",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
