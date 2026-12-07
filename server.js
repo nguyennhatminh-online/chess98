@@ -468,3 +468,106 @@ io.on('connection', (socket) => {
         fenBefore,
         fenAfter: room.chess.fen()
       });
+
+      io.to(roomId).emit('move_made', {
+        fen: room.chess.fen(),
+        move,
+        turn: room.chess.turn(),
+        activeClock: room.activeClock,
+        whiteTime: room.whiteTime,
+        blackTime: room.blackTime
+      });
+
+      if (room.chess.isCheckmate()) {
+        endGameAndCalculateElo(roomId, turn, 'Chiếu hết (Checkmate)');
+      } else if (room.chess.isDraw()) {
+        endGameAndCalculateElo(roomId, 'draw', 'Hoà cờ (Draw)');
+      }
+    } catch (e) {}
+  });
+
+  socket.on('press_manual_clock', ({ roomId }) => {
+    const room = rooms.get(roomId);
+    if (!room || room.ended || room.clockMode !== 'manual') return;
+    if (room.activeClock === 'w' && socket.userId === room.white?.id) {
+      room.activeClock = 'b';
+      room.blackDelayLeft = room.delaySeconds;
+    } else if (room.activeClock === 'b' && socket.userId === room.black?.id) {
+      room.activeClock = 'w';
+      room.whiteDelayLeft = room.delaySeconds;
+    }
+    io.to(roomId).emit('clock_tick', {
+      whiteTime: room.whiteTime,
+      blackTime: room.blackTime,
+      activeClock: room.activeClock
+    });
+  });
+
+  socket.on('offer_draw', ({ roomId }) => {
+    const room = rooms.get(roomId);
+    if (!room || room.ended) return;
+    room.drawOfferBy = socket.userId;
+    socket.to(roomId).emit('draw_offered', { byUserId: socket.userId });
+  });
+
+  socket.on('accept_draw', ({ roomId }) => {
+    const room = rooms.get(roomId);
+    if (!room || room.ended || !room.drawOfferBy) return;
+    endGameAndCalculateElo(roomId, 'draw', 'Hai bên đồng ý hoà');
+  });
+
+  socket.on('resign_game', ({ roomId }) => {
+    const room = rooms.get(roomId);
+    if (!room || room.ended) return;
+    const winnerColor = socket.userId === room.white?.id ? 'b' : 'w';
+    endGameAndCalculateElo(roomId, winnerColor, 'Đối thủ đầu hàng');
+  });
+
+  socket.on('send_chat', ({ channel, roomId, serverRegion, sender, text }) => {
+    if (!text || !text.trim()) return;
+    const msg = {
+      senderId: sender.id,
+      senderName: sender.username,
+      senderAvatar: sender.avatar,
+      text: text.trim().slice(0, 300),
+      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    };
+
+    if (channel === 'room' && roomId) {
+      io.to(roomId).emit('receive_chat', { channel: 'room', ...msg });
+    } else {
+      io.to(`server_${serverRegion || 'ASIA-VN'}`).emit('receive_chat', { channel: 'global', ...msg });
+    }
+  });
+
+  socket.on('disconnect', () => {
+    if (socket.userId) {
+      onlineUsers.delete(socket.userId);
+      io.emit('online_users_update', Array.from(onlineUsers.values()));
+    }
+  });
+});
+
+function serializeRoom(room) {
+  return {
+    id: room.id,
+    serverRegion: room.serverRegion,
+    white: room.white,
+    black: room.black,
+    fen: room.chess.fen(),
+    turn: room.chess.turn(),
+    clockMode: room.clockMode,
+    rated: room.rated !== false,
+    baseSeconds: room.baseSeconds,
+    incrementSeconds: room.incrementSeconds,
+    delaySeconds: room.delaySeconds,
+    whiteTime: room.whiteTime,
+    blackTime: room.blackTime,
+    activeClock: room.activeClock
+  };
+}
+
+const PORT = process.env.PORT || 3000;
+server.listen(PORT, () => {
+  console.log(`chess98 v3 Liquid Glass Service running on port ${PORT}`);
+});
