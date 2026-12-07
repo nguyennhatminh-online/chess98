@@ -14,6 +14,9 @@ db.serialize(() => {
       gender TEXT NOT NULL,
       avatar TEXT DEFAULT '💠',
       elo INTEGER DEFAULT 1200,
+      wins INTEGER DEFAULT 0,
+      losses INTEGER DEFAULT 0,
+      draws INTEGER DEFAULT 0,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
   `);
