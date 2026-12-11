@@ -3,282 +3,628 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>chess98 — Liquid Glass Edition v3</title>
-  <link href="https://fonts.cdnfonts.com/css/futura-pt" rel="stylesheet">
+  <title>chess98 — Cờ Vua Trực Tuyến &amp; Stockfish API</title>
+  <meta name="description" content="Multiplayer chess platform with live Stockfish API, SVG chess pieces, ELO rating, puzzles, tournaments, social friends/block system, and Apple/Google/Facebook sign-in." />
+  <meta property="og:title" content="chess98" />
+  <meta property="og:description" content="Multiplayer chess platform with live Stockfish API, SVG chess pieces, ELO rating, puzzles, tournaments, social friends/block system, and Apple/Google/Facebook sign-in." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
   <script src="/socket.io/socket.io.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 </head>
 <body>
-  <div class="liquid-bg">
-    <div class="blob blob-1"></div>
-    <div class="blob blob-2"></div>
-    <div class="blob blob-3"></div>
-    <div class="blob blob-4"></div>
-    <div class="grid-overlay"></div>
-  </div>
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <div class="logo-98-corner" onclick="toggleSoundMute()">
-    <div class="logo-98-orb">
-      <span class="logo-98-num">98</span>
-      <div class="logo-98-ring"></div>
-      <div class="logo-98-shine"></div>
-    </div>
-    <div class="logo-98-text">
-      <span class="brand-main">chess<b>98</b></span>
-      <span class="brand-sub" id="soundStatusLabel">LIQUID OS • SFX ON</span>
-    </div>
-  </div>
-
-  <div id="authModal" class="glass-modal">
-    <div class="glass-panel auth-card animate-float-in">
-      <div class="glass-header">
-        <span class="header-title">💠 <span data-i18n="auth_title">Đăng nhập hệ thống</span></span>
-        <select id="langSelectAuth" class="glass-select mini">
-          <option value="vi">Tiếng Việt</option>
-          <option value="en">English</option>
-          <option value="th">ไทย (Thai)</option>
-          <option value="ja">日本語 (Nihongo)</option>
-        </select>
-      </div>
-
-      <div class="glass-body">
-        <div class="glass-tabs">
-          <button id="tabLogin" class="glass-btn active" data-i18n="login">Đăng nhập</button>
-          <button id="tabRegister" class="glass-btn" data-i18n="register">Đăng ký</button>
+  <!-- AUTH SCREEN / MODAL -->
+  <div id="authModal" class="auth-screen">
+    <div class="auth-card surface-panel">
+      <div class="auth-header">
+        <div class="brand-lockup">
+          <span class="brand-emblem" id="authBrandEmblem"></span>
+          <span class="brand-wordmark">chess<span>98</span></span>
         </div>
-
-        <form id="authForm">
-          <div class="form-row">
-            <label data-i18n="username">Tên tài khoản:</label>
-            <input type="text" id="authUsername" class="glass-input" placeholder="player98..." required />
-          </div>
-          <div class="form-row">
-            <label data-i18n="password">Mật khẩu:</label>
-            <input type="password" id="authPassword" class="glass-input" placeholder="••••••••" required />
-          </div>
-
-          <div id="registerFields" class="expand-anim" style="display: none;">
-            <div class="form-row">
-              <label data-i18n="dob">Ngày sinh:</label>
-              <input type="date" id="authDob" class="glass-input" />
-            </div>
-            <div class="form-row">
-              <label data-i18n="gender">Bản dạng giới (5):</label>
-              <select id="authGender" class="glass-input">
-                <option value="male" data-i18n="g_male">Nam (Male)</option>
-                <option value="female" data-i18n="g_female">Nữ (Female)</option>
-                <option value="non-binary" data-i18n="g_nb">Phi nhị nguyên (Non-binary)</option>
-                <option value="transgender" data-i18n="g_trans">Chuyển giới (Transgender)</option>
-                <option value="other" data-i18n="g_other">Khác (Other)</option>
-              </select>
-            </div>
-            <div class="form-row">
-              <label data-i18n="avatar">Chọn Avatar:</label>
-              <select id="authAvatar" class="glass-input">
-                <option value="💠">💠 Liquid Crystal</option>
-                <option value="🐬">🐬 Aqua Dolphin</option>
-                <option value="🧊">🧊 Ice Cube 98</option>
-                <option value="🤖">🤖 Cyber Bot 98</option>
-                <option value="👑">👑 Sapphire Crown</option>
-                <option value="🌊">🌊 Ocean Wave</option>
-              </select>
-            </div>
-          </div>
-
-          <div id="authError" class="error-text"></div>
-          <button type="submit" class="glass-btn primary full-width pulse-glow" data-i18n="connect_server">Kết nối máy chủ</button>
-        </form>
-      </div>
-    </div>
-  </div>
-
-  <div id="profileModal" class="glass-modal" style="display: none;">
-    <div class="glass-panel auth-card animate-float-in">
-      <div class="glass-header">
-        <span>🪪 Hồ sơ người chơi</span>
-        <button id="btnCloseProfile" class="glass-btn mini">✕</button>
-      </div>
-      <div id="profileModalBody" class="glass-body"></div>
-    </div>
-  </div>
-
-  <div id="desktop" style="display: none;">
-    <header class="top-bar glass-panel slide-down-anim">
-      <div class="user-badge">
-        <span id="myAvatarDisplay" class="avatar-orb" title="Đổi Avatar">💠</span>
-        <div class="user-meta">
-          <strong id="myUsernameDisplay" class="clickable-name" onclick="openUserProfile(currentUser.username)">Player</strong>
-          <span class="elo-pill">ELO <b id="myEloDisplay">1200</b></span>
-        </div>
-        <button id="btnChangeAvatar" class="glass-btn small" data-i18n="change_avatar">Đổi Avatar</button>
-      </div>
-
-      <div class="server-controls">
-        <div class="status-dot"></div>
-        <label>Server:</label>
-        <select id="serverSelect" class="glass-input compact">
-          <option value="ASIA-VN">ASIA-VN (Hanoi)</option>
-          <option value="ASIA-TH">ASIA-TH (Bangkok)</option>
-          <option value="ASIA-JP">ASIA-JP (Tokyo)</option>
-          <option value="GLOBAL-US">GLOBAL-US (Render)</option>
-        </select>
-
-        <select id="langSelectMain" class="glass-input compact">
+        <select id="langSelectAuth" class="input-field compact" aria-label="Ngôn ngữ">
           <option value="vi">Tiếng Việt</option>
           <option value="en">English</option>
           <option value="th">ไทย</option>
           <option value="ja">日本語</option>
         </select>
       </div>
-    </header>
 
-    <main class="main-grid">
-      <section class="glass-panel card-stagger-1">
-        <div class="glass-header">
-          <span>🌐 <span data-i18n="lobby">Sảnh Server & Phòng</span></span>
+      <div class="auth-body">
+        <div class="segmented-tabs" role="tablist">
+          <button id="tabLogin" type="button" class="seg-btn active" data-i18n="login">Đăng nhập</button>
+          <button id="tabRegister" type="button" class="seg-btn" data-i18n="register">Đăng ký</button>
         </div>
-        <div class="glass-body">
-          <div class="create-room-box">
-            <label>Chế độ tính điểm:</label>
-            <select id="ratedModeSelect" class="glass-input">
-              <option value="rated">Rated (Tính Elo)</option>
-              <option value="non-rating">Non-Rating (Không trao đổi Elo)</option>
-            </select>
 
-            <label style="margin-top:6px;" data-i18n="clock_mode">Chế độ đồng hồ:</label>
-            <select id="clockModeSelect" class="glass-input">
-              <option value="auto" data-i18n="clock_auto">Tự động chuyển lượt</option>
-              <option value="manual" data-i18n="clock_manual">Thủ công (Bấm tay)</option>
-            </select>
+        <form id="authForm">
+          <div class="form-group">
+            <label for="authUsername" data-i18n="username">Tên tài khoản</label>
+            <input type="text" id="authUsername" class="input-field" placeholder="player98" autocomplete="username" required />
+          </div>
+          <div class="form-group">
+            <label for="authPassword" data-i18n="password">Mật khẩu</label>
+            <input type="password" id="authPassword" class="input-field" placeholder="••••••••" autocomplete="current-password" required />
+          </div>
 
-            <div class="time-config-grid">
-              <div>
-                <label>Giờ (10s - 24h):</label>
-                <select id="baseTimeSelect" class="glass-input">
-                  <option value="10">10 giây</option>
-                  <option value="60">1 phút</option>
-                  <option value="180">3 phút</option>
-                  <option value="600" selected>10 phút</option>
-                  <option value="1800">30 phút</option>
-                  <option value="3600">1 giờ</option>
-                  <option value="21600">6 giờ</option>
-                  <option value="86400">24 giờ</option>
+          <div id="registerFields" class="register-fields" style="display: none;">
+            <div class="form-row-2">
+              <div class="form-group">
+                <label for="authDob" data-i18n="dob">Ngày sinh</label>
+                <input type="date" id="authDob" class="input-field" value="2000-01-01" />
+              </div>
+              <div class="form-group">
+                <label for="authGender" data-i18n="gender">Bản dạng giới</label>
+                <select id="authGender" class="input-field">
+                  <option value="male">Nam</option>
+                  <option value="female">Nữ</option>
+                  <option value="non-binary">Phi nhị nguyên</option>
+                  <option value="transgender">Chuyển giới</option>
+                  <option value="other">Khác</option>
                 </select>
               </div>
-              <div>
-                <label>Increment (1-600s):</label>
-                <input type="number" id="incrementInput" class="glass-input" min="0" max="600" value="5" />
-              </div>
-              <div>
-                <label>Delay (1-60s):</label>
-                <input type="number" id="delayInput" class="glass-input" min="0" max="60" value="2" />
-              </div>
             </div>
-
-            <button id="btnCreateRoom" class="glass-btn primary full-width ripple-btn" data-i18n="create_room">+ Tạo phòng đấu Online</button>
-            <button id="btnPlayStockfish19" class="glass-btn full-width" style="margin-top:6px;">🐟 Đấu Bot Stockfish 19</button>
-          </div>
-
-          <div class="glass-divider"></div>
-          <div class="section-title" data-i18n="active_rooms">Phòng đang mở:</div>
-          <div id="roomList" class="scroll-box"></div>
-        </div>
-      </section>
-
-      <section class="glass-panel board-window card-stagger-2">
-        <div class="glass-header">
-          <span>♟️ <span id="roomTitle">Chưa vào phòng</span></span>
-          <div class="mode-switch">
-            <button id="btnMode2D" class="glass-btn mini active">2D Glass</button>
-            <button id="btnMode3D" class="glass-btn mini">3D Sculpted</button>
-          </div>
-        </div>
-
-        <div class="glass-body center-col">
-          <div class="clock-bar">
-            <span id="blackPlayerLabel">⬛ Black: ---</span>
-            <span id="blackClock" class="digital-clock">10:00</span>
-          </div>
-
-          <div class="board-eval-wrapper">
-            <div class="eval-sidebar">
-              <div id="materialAdvantageBadge" class="material-badge">⚖️ 0.0</div>
-              <div class="cp-bar-track" title="Thang đánh giá Centipawns Stockfish 19">
-                <div id="cpBarFill" class="cp-bar-fill" style="height: 50%;"></div>
-              </div>
-              <div id="cpScoreLabel" class="cp-score-label">0 cp</div>
-            </div>
-
-            <div class="board-stage">
-              <div id="board2DContainer" class="board-2d"></div>
-              <div id="board3DContainer" class="board-3d" style="display: none;"></div>
+            <div class="form-group">
+              <label data-i18n="avatar">Biểu tượng quân cờ</label>
+              <div id="avatarPickerGrid" class="avatar-picker-grid"></div>
+              <input type="hidden" id="authAvatar" value="knight" />
             </div>
           </div>
 
-          <div id="captureTray" class="capture-tray closed">
-            <div class="tray-header">
-              <span>📦 Ngăn đựng quân bị ăn</span>
-              <span id="trayStateBadge">Đóng</span>
-            </div>
-            <div id="capturedPiecesList" class="tray-pieces"></div>
-          </div>
+          <label class="remember-row">
+            <input type="checkbox" id="authRememberMe" checked />
+            <span data-i18n="remember_me">Ghi nhớ đăng nhập (Remember me · 30 ngày)</span>
+          </label>
 
-          <div class="clock-bar">
-            <span id="whitePlayerLabel">⬜ White: ---</span>
-            <span id="whiteClock" class="digital-clock">10:00</span>
-          </div>
+          <div id="authError" class="error-banner" style="display: none;"></div>
+          <button type="submit" id="btnAuthSubmit" class="btn primary full-width" data-i18n="connect_server">Đăng nhập vào bàn cờ</button>
+        </form>
 
-          <div class="match-controls">
-            <button id="btnManualClock" class="glass-btn pulse-glow" style="display: none;" data-i18n="press_clock">⏱️ Bấm đồng hồ</button>
-            <button id="btnOfferDraw" class="glass-btn" data-i18n="offer_draw">🤝 Đề nghị hoà</button>
-            <button id="btnResign" class="glass-btn danger" data-i18n="resign">🏳️ Đầu hàng</button>
-            <button id="btnAnalyzeMatch" class="glass-btn" onclick="runPostMatchAnalysis()">📊 Phân tích Stockfish</button>
-          </div>
-
-          <div id="analysisPanel" class="analysis-panel" style="display: none;">
-            <div class="analysis-header">
-              <b>📊 Phân tích ván đấu (Stockfish 19: Brilliant → Blunder)</b>
-              <button class="glass-btn mini" onclick="document.getElementById('analysisPanel').style.display='none'">Ẩn</button>
-            </div>
-            <div id="analysisMovesList" class="analysis-list"></div>
-          </div>
+        <div class="oauth-divider">
+          <span data-i18n="or_continue_with">Hoặc đăng nhập / đăng ký nhanh qua</span>
         </div>
-      </section>
 
-      <section class="glass-panel card-stagger-3">
-        <div class="glass-header">
-          <span>💬 <span data-i18n="social_chat">Cộng đồng & Chat 2 chiều</span></span>
+        <div class="oauth-grid">
+          <button type="button" id="btnOAuthGoogle" class="btn oauth-btn" data-provider="google">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <path fill="#EA4335" d="M12 10.2v3.9h5.4c-.2 1.3-1.5 3.9-5.4 3.9-3.2 0-5.9-2.7-5.9-6s2.7-6 5.9-6c1.8 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.4 14.6 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.9 9.1-9.3 0-.6-.1-1.1-.2-1.6H12z"/>
+              <path fill="#34A853" d="M3.6 7.3l3.2 2.3C7.7 7.4 9.7 6 12 6c1.8 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.4 14.6 2.5 12 2.5 8.3 2.5 5.1 4.6 3.6 7.3z"/>
+              <path fill="#FBBC05" d="M12 21.5c2.5 0 4.6-.8 6.2-2.3l-2.9-2.4c-.8.5-1.9.9-3.3.9-3.7 0-5.1-2.5-5.4-3.8l-3.2 2.5c1.5 3 4.7 5.1 8.6 5.1z"/>
+              <path fill="#4285F4" d="M21.1 12.2c0-.6-.1-1.1-.2-1.6H12v3.9h5.4c-.3 1.4-1.1 2.4-2.1 3.1l2.9 2.4c1.7-1.6 2.9-4.1 2.9-7.8z"/>
+            </svg>
+            <span>Google</span>
+          </button>
+
+          <button type="button" id="btnOAuthApple" class="btn oauth-btn" data-provider="apple">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+              <path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z"/>
+            </svg>
+            <span>Apple</span>
+          </button>
+
+          <button type="button" id="btnOAuthFacebook" class="btn oauth-btn" data-provider="facebook">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="#1877F2" aria-hidden="true">
+              <path d="M24 12.073C24 5.405 18.627 0 12 0S0 5.405 0 12.073C0 18.1 4.388 23.094 10.125 24v-8.437H7.078v-3.49h3.047V9.41c0-3.025 1.792-4.697 4.533-4.697 1.312 0 2.686.236 2.686.236v2.971H15.83c-1.491 0-1.956.93-1.956 1.886v2.267h3.328l-.532 3.49h-2.796V24C19.612 23.094 24 18.1 24 12.073z"/>
+            </svg>
+            <span>Facebook</span>
+          </button>
         </div>
-        <div class="glass-body">
-          <div class="friend-add-row">
-            <input type="text" id="friendSearchInput" class="glass-input" placeholder="Nhập tên người chơi..." />
-            <button id="btnAddFriend" class="glass-btn primary" data-i18n="add_friend">+ Kết bạn</button>
-          </div>
 
-          <div id="socialList" class="scroll-box small-box"></div>
-
-          <div class="glass-divider"></div>
-          <div class="chat-tabs">
-            <button id="chatTabGlobal" class="glass-btn mini active">Server Chat</button>
-            <button id="chatTabRoom" class="glass-btn mini">Room Chat</button>
-          </div>
-          <div id="chatMessages" class="chat-box"></div>
-          <div class="chat-input-row">
-            <input type="text" id="chatInput" class="glass-input" placeholder="Nhập tin nhắn..." />
-            <button id="btnSendChat" class="glass-btn primary" data-i18n="send">Gửi</button>
-          </div>
-        </div>
-      </section>
-    </main>
-
-    <footer class="glass-dock">
-      <div class="dock-pill">💠 chess98 Liquid Engine v3.0 • Stockfish 19</div>
-      <div id="taskbarClock" class="dock-clock">21:53</div>
-    </footer>
+        <div id="oauthHintBox" class="oauth-hint-box" style="display: none;"></div>
+      </div>
+    </div>
   </div>
 
+  <!-- MAIN APPLICATION SHELL -->
+  <div id="desktop" class="app-shell" style="display: none;">
+    <header class="top-nav">
+      <!-- Zone 1: Brand wordmark -->
+      <a href="#play" class="nav-brand" id="navBrandLink">
+        <span class="brand-emblem" id="headerBrandEmblem"></span>
+        <span class="brand-wordmark">chess<span>98</span></span>
+      </a>
+
+      <!-- Zone 2: Primary navigation links -->
+      <nav class="nav-links" aria-label="Điều hướng chính">
+        <button type="button" class="nav-link active" data-view="play" data-i18n="nav_play">Chơi cờ</button>
+        <button type="button" class="nav-link" data-view="learn" data-i18n="nav_learn">Học cờ</button>
+        <button type="button" class="nav-link" data-view="tournament" data-i18n="nav_tournament">Giải đấu</button>
+        <button type="button" class="nav-link" data-view="social" data-i18n="nav_social">Bạn bè</button>
+      </nav>
+
+      <!-- Zone 3: User account & primary controls -->
+      <div class="nav-actions">
+        <button type="button" id="btnSoundToggle" class="btn ghost compact" title="Bật / Tắt âm thanh">SFX: Bật</button>
+        <button type="button" id="btnMyProfile" class="user-trigger">
+          <span id="myAvatarDisplay" class="piece-avatar-sm"></span>
+          <span id="myUsernameDisplay" class="user-trigger-name">Player</span>
+          <span class="sep" aria-hidden="true">·</span>
+          <span class="mono-num">Elo <strong id="myEloDisplay">1200</strong></span>
+        </button>
+        <button type="button" id="btnLogout" class="btn ghost compact" data-i18n="logout">Đăng xuất</button>
+      </div>
+    </header>
+
+    <!-- VIEW 1: PLAY ARENA -->
+    <main id="viewPlay" class="workspace-view active">
+      <div class="play-grid">
+        <!-- Left Sidebar: Matchmaking & Stockfish Bot -->
+        <aside class="surface-panel panel-col">
+          <div class="panel-header">
+            <h2 data-i18n="lobby">Sảnh thi đấu</h2>
+            <select id="serverSelect" class="input-field compact" aria-label="Khu vực máy chủ">
+              <option value="ASIA-VN">ASIA-VN</option>
+              <option value="ASIA-TH">ASIA-TH</option>
+              <option value="ASIA-JP">ASIA-JP</option>
+              <option value="GLOBAL-US">GLOBAL-US</option>
+            </select>
+          </div>
+
+          <div class="panel-body">
+            <div class="section-block">
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label for="ratedModeSelect">Tính điểm Elo</label>
+                  <select id="ratedModeSelect" class="input-field">
+                    <option value="rated">Rated (Tính Elo)</option>
+                    <option value="non-rating">Giao hữu</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="clockModeSelect" data-i18n="clock_mode">Đồng hồ</label>
+                  <select id="clockModeSelect" class="input-field">
+                    <option value="auto" data-i18n="clock_auto">Tự động</option>
+                    <option value="manual" data-i18n="clock_manual">Bấm tay</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="form-row-3">
+                <div class="form-group">
+                  <label for="baseTimeSelect">Thời gian</label>
+                  <select id="baseTimeSelect" class="input-field">
+                    <option value="60">1 phút</option>
+                    <option value="180">3 phút</option>
+                    <option value="300">5 phút</option>
+                    <option value="600" selected>10 phút</option>
+                    <option value="900">15 phút</option>
+                    <option value="1800">30 phút</option>
+                    <option value="3600">1 giờ</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="incrementInput">Cộng (s)</label>
+                  <input type="number" id="incrementInput" class="input-field mono-num" min="0" max="600" value="5" />
+                </div>
+                <div class="form-group">
+                  <label for="delayInput">Trễ (s)</label>
+                  <input type="number" id="delayInput" class="input-field mono-num" min="0" max="60" value="0" />
+                </div>
+              </div>
+
+              <button id="btnCreateRoom" type="button" class="btn primary full-width" data-i18n="create_room">Tạo phòng đấu Online</button>
+            </div>
+
+            <div class="hairline-divider"></div>
+
+            <div class="section-block">
+              <h3 class="sub-heading">Đấu máy Stockfish API</h3>
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label for="botDepthSelect">Độ sâu Stockfish</label>
+                  <select id="botDepthSelect" class="input-field">
+                    <option value="4">Cơ bản (Depth 4)</option>
+                    <option value="8">Trung cấp (Depth 8)</option>
+                    <option value="12" selected>Kiện tướng (Depth 12)</option>
+                    <option value="15">Đại kiện tướng (Depth 15)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="botSideSelect">Cầm quân</label>
+                  <select id="botSideSelect" class="input-field">
+                    <option value="w">Quân Trắng</option>
+                    <option value="b">Quân Đen</option>
+                    <option value="random">Ngẫu nhiên</option>
+                  </select>
+                </div>
+              </div>
+              <button id="btnPlayStockfish" type="button" class="btn secondary full-width">Bắt đầu đấu Stockfish API</button>
+            </div>
+
+            <div class="hairline-divider"></div>
+
+            <div class="section-block grow-section">
+              <div class="section-header-row">
+                <h3 class="sub-heading" data-i18n="active_rooms">Phòng đang mở</h3>
+                <span id="roomCountLabel" class="muted-meta mono-num">0 phòng</span>
+              </div>
+              <div id="roomList" class="scroll-list"></div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Center Stage: Chessboard, Eval Bar, Clocks, Capture Tray -->
+        <section class="surface-panel board-stage-panel">
+          <div class="panel-header">
+            <div class="board-header-info">
+              <h2 id="roomTitle">Chọn chế độ chơi hoặc tạo phòng</h2>
+              <span id="engineStatusMeta" class="muted-meta">Stockfish API sẵn sàng</span>
+            </div>
+            <div class="toolbar-group">
+              <select id="boardThemeSelect" class="input-field compact" aria-label="Giao diện bàn cờ">
+                <option value="ocean">Đại dương</option>
+                <option value="wood">Gỗ cổ điển</option>
+                <option value="emerald">Giải đấu xanh</option>
+              </select>
+              <button id="btnFlipBoard" type="button" class="btn ghost compact">Xoay bàn</button>
+              <div class="segmented-mini">
+                <button id="btnMode2D" type="button" class="seg-mini-btn active">2D</button>
+                <button id="btnMode3D" type="button" class="seg-mini-btn">3D</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="board-arena-body">
+            <!-- Top Player Bar -->
+            <div class="player-clock-bar" id="topClockBar">
+              <div class="player-identity">
+                <span id="topPlayerAvatar" class="piece-avatar-sm"></span>
+                <span id="topPlayerLabel" class="player-name">Đen · Chưa có đối thủ</span>
+              </div>
+              <div id="topClock" class="clock-readout mono-num">10:00</div>
+            </div>
+
+            <!-- Eval Bar + Chessboard -->
+            <div class="board-eval-row">
+              <div class="eval-column" title="Đánh giá thế cờ trực tiếp từ Stockfish API">
+                <div id="materialAdvantageBadge" class="eval-metric mono-num">0.0</div>
+                <div class="eval-bar-track">
+                  <div id="cpBarFill" class="eval-bar-white" style="height: 50%;"></div>
+                </div>
+                <div id="cpScoreLabel" class="eval-cp mono-num">0.0</div>
+              </div>
+
+              <div class="board-frame">
+                <div id="board2DContainer" class="chess-board theme-ocean"></div>
+                <div id="board3DContainer" class="chess-board-3d" style="display: none;"></div>
+                <div id="checkBanner" class="check-banner" style="display: none;">CHIẾU TƯỚNG!</div>
+              </div>
+            </div>
+
+            <!-- Bottom Player Bar -->
+            <div class="player-clock-bar" id="bottomClockBar">
+              <div class="player-identity">
+                <span id="bottomPlayerAvatar" class="piece-avatar-sm"></span>
+                <span id="bottomPlayerLabel" class="player-name">Trắng · Bạn</span>
+              </div>
+              <div id="bottomClock" class="clock-readout mono-num">10:00</div>
+            </div>
+
+            <!-- Captured Pieces Tray (Real SVG pieces) -->
+            <div id="captureTray" class="capture-tray">
+              <div class="capture-row">
+                <span class="capture-label">Quân Trắng đã ăn</span>
+                <div id="capturedByWhite" class="capture-pieces"></div>
+              </div>
+              <div class="capture-row">
+                <span class="capture-label">Quân Đen đã ăn</span>
+                <div id="capturedByBlack" class="capture-pieces"></div>
+              </div>
+            </div>
+
+            <!-- Match Action Controls -->
+            <div class="match-actions-row">
+              <button id="btnManualClock" type="button" class="btn primary" style="display: none;" data-i18n="press_clock">Bấm đồng hồ</button>
+              <button id="btnOfferDraw" type="button" class="btn ghost" data-i18n="offer_draw">Đề nghị hoà</button>
+              <button id="btnResign" type="button" class="btn danger" data-i18n="resign">Đầu hàng</button>
+              <button id="btnAnalyzeMatch" type="button" class="btn secondary">Phân tích Stockfish</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right Sidebar: Move History, Stockfish Analysis & Live Chat -->
+        <aside class="surface-panel panel-col">
+          <div class="panel-header">
+            <div class="segmented-mini">
+              <button id="rightTabMoves" type="button" class="seg-mini-btn active">Biên bản</button>
+              <button id="rightTabChat" type="button" class="seg-mini-btn">Trò chuyện</button>
+              <button id="rightTabAnalysis" type="button" class="seg-mini-btn">Phân tích</button>
+            </div>
+            <select id="langSelectMain" class="input-field compact" aria-label="Ngôn ngữ">
+              <option value="vi">VI</option>
+              <option value="en">EN</option>
+              <option value="th">TH</option>
+              <option value="ja">JA</option>
+            </select>
+          </div>
+
+          <div class="panel-body">
+            <!-- Moves History Tab -->
+            <div id="panelMovesTab" class="right-tab-pane active">
+              <div class="section-header-row">
+                <h3 class="sub-heading">Nước đi ván đấu</h3>
+                <span id="moveCountMeta" class="muted-meta mono-num">0 nước</span>
+              </div>
+              <div id="moveHistoryList" class="move-history-grid mono-num"></div>
+              <div id="stockfishBestMoveBox" class="engine-line-box" style="display: none;"></div>
+            </div>
+
+            <!-- Chat Tab -->
+            <div id="panelChatTab" class="right-tab-pane">
+              <div class="segmented-mini full-seg">
+                <button id="chatTabGlobal" type="button" class="seg-mini-btn active">Kênh máy chủ</button>
+                <button id="chatTabRoom" type="button" class="seg-mini-btn">Kênh phòng</button>
+              </div>
+              <div id="chatMessages" class="chat-feed"></div>
+              <div class="chat-compose">
+                <input type="text" id="chatInput" class="input-field" placeholder="Nhập tin nhắn..." maxlength="300" />
+                <button id="btnSendChat" type="button" class="btn primary compact" data-i18n="send">Gửi</button>
+              </div>
+            </div>
+
+            <!-- Stockfish Post-Match Analysis Tab -->
+            <div id="panelAnalysisTab" class="right-tab-pane">
+              <div class="section-header-row">
+                <h3 class="sub-heading">Phân tích Stockfish API</h3>
+                <button id="btnRunAnalysisSmall" type="button" class="btn secondary compact">Chạy lại</button>
+              </div>
+              <div id="analysisMovesList" class="analysis-feed">
+                <p class="empty-state">Nhấn "Phân tích Stockfish" sau khi đi cờ để đánh giá chất lượng từng nước đi.</p>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </main>
+
+    <!-- VIEW 2: LEARN & PUZZLES -->
+    <main id="viewLearn" class="workspace-view">
+      <div class="learn-grid">
+        <section class="surface-panel learn-board-panel">
+          <div class="panel-header">
+            <div>
+              <h2 id="learnBoardTitle">Bài tập chiến thuật</h2>
+              <span id="learnBoardSubtitle" class="muted-meta">Tìm nước đi tốt nhất cho bên Trắng</span>
+            </div>
+            <div class="segmented-mini">
+              <button type="button" class="seg-mini-btn active" data-learn-tab="puzzles">Giải bài tập</button>
+              <button type="button" class="seg-mini-btn" data-learn-tab="lessons">Khai cuộc &amp; Tàn cuộc</button>
+              <button type="button" class="seg-mini-btn" data-learn-tab="pieces">Quân cờ</button>
+            </div>
+          </div>
+
+          <div class="learn-stage-body">
+            <div id="learnInteractiveStage">
+              <div class="board-frame learn-frame">
+                <div id="learnBoardContainer" class="chess-board theme-ocean"></div>
+                <div id="learnCheckBanner" class="check-banner" style="display: none;">CHIẾU TƯỚNG!</div>
+              </div>
+
+              <div id="learnFeedbackBox" class="learn-feedback">Chọn quân cờ để đi nước giải bài tập.</div>
+
+              <div id="puzzleControlsRow" class="learn-controls-row">
+                <button id="btnPuzzleHint" type="button" class="btn ghost">Gợi ý</button>
+                <button id="btnPuzzleStockfish" type="button" class="btn secondary">Hỏi Stockfish API</button>
+                <button id="btnPuzzleReset" type="button" class="btn ghost">Làm lại</button>
+                <button id="btnPuzzleNext" type="button" class="btn primary">Bài tiếp theo</button>
+              </div>
+
+              <div id="lessonControlsRow" class="learn-controls-row" style="display: none;">
+                <button id="btnLessonPrev" type="button" class="btn ghost">Nước trước</button>
+                <button id="btnLessonNext" type="button" class="btn primary">Nước tiếp</button>
+                <button id="btnLessonReset" type="button" class="btn ghost">Về đầu bài</button>
+                <button id="btnLessonPracticeBot" type="button" class="btn secondary">Luyện với Stockfish</button>
+              </div>
+            </div>
+
+            <div id="pieceGuideGrid" class="piece-guide-grid" style="display: none;"></div>
+          </div>
+        </section>
+
+        <aside class="surface-panel panel-col">
+          <div class="panel-header">
+            <h2 id="learnListHeading">Danh sách bài tập</h2>
+            <span id="puzzleProgressMeta" class="muted-meta mono-num">0 / 8 đã giải</span>
+          </div>
+          <div class="panel-body">
+            <div id="learnItemList" class="scroll-list tall-list"></div>
+          </div>
+        </aside>
+      </div>
+    </main>
+
+    <!-- VIEW 3: TOURNAMENT & ELO LEADERBOARD -->
+    <main id="viewTournament" class="workspace-view">
+      <div class="tournament-grid">
+        <aside class="surface-panel panel-col">
+          <div class="panel-header">
+            <h2>Tạo giải đấu mới</h2>
+          </div>
+          <div class="panel-body">
+            <form id="createTournamentForm" class="section-block">
+              <div class="form-group">
+                <label for="trnNameInput">Tên giải đấu</label>
+                <input type="text" id="trnNameInput" class="input-field" placeholder="Cúp Cờ Chớp Cuối Tuần" required minlength="3" maxlength="60" />
+              </div>
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label for="trnFormatSelect">Thể thức</label>
+                  <select id="trnFormatSelect" class="input-field">
+                    <option value="arena">Arena (3 vòng tính điểm)</option>
+                    <option value="knockout">Loại trực tiếp (Knockout)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="trnMaxSelect">Số kỳ thủ tối đa</label>
+                  <select id="trnMaxSelect" class="input-field">
+                    <option value="4">4 kỳ thủ</option>
+                    <option value="8" selected>8 kỳ thủ</option>
+                    <option value="16">16 kỳ thủ</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-row-3">
+                <div class="form-group">
+                  <label for="trnBaseSelect">Thời gian</label>
+                  <select id="trnBaseSelect" class="input-field">
+                    <option value="180">3 phút</option>
+                    <option value="300" selected>5 phút</option>
+                    <option value="600">10 phút</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="trnIncInput">Cộng (s)</label>
+                  <input type="number" id="trnIncInput" class="input-field mono-num" value="3" min="0" max="60" />
+                </div>
+                <div class="form-group">
+                  <label for="trnRatedSelect">Tính Elo</label>
+                  <select id="trnRatedSelect" class="input-field">
+                    <option value="1">Có</option>
+                    <option value="0">Không</option>
+                  </select>
+                </div>
+              </div>
+              <button type="submit" class="btn primary full-width">Mở giải đấu</button>
+            </form>
+
+            <div class="hairline-divider"></div>
+
+            <div class="section-block grow-section">
+              <div class="section-header-row">
+                <h3 class="sub-heading">Bảng xếp hạng Elo</h3>
+                <button id="btnRefreshLeaderboard" type="button" class="btn ghost compact">Cập nhật</button>
+              </div>
+              <div id="leaderboardList" class="scroll-list"></div>
+            </div>
+          </div>
+        </aside>
+
+        <section class="surface-panel panel-col">
+          <div class="panel-header">
+            <h2>Danh sách giải đấu</h2>
+            <button id="btnRefreshTournaments" type="button" class="btn ghost compact">Làm mới</button>
+          </div>
+          <div class="panel-body">
+            <div id="tournamentsList" class="tournaments-stack"></div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- VIEW 4: SOCIAL (FRIENDS, REQUESTS, BLOCK) -->
+    <main id="viewSocial" class="workspace-view">
+      <div class="social-grid">
+        <section class="surface-panel panel-col">
+          <div class="panel-header">
+            <h2>Tìm &amp; Kết bạn kỳ thủ</h2>
+          </div>
+          <div class="panel-body">
+            <div class="search-row">
+              <input type="text" id="socialSearchInput" class="input-field" placeholder="Nhập tên tài khoản để tìm hoặc kết bạn..." />
+              <button id="btnSocialSearch" type="button" class="btn secondary compact">Tìm kiếm</button>
+              <button id="btnQuickAddFriend" type="button" class="btn primary compact">Gửi kết bạn</button>
+            </div>
+            <div id="socialSearchResults" class="scroll-list" style="margin-top: 12px;">
+              <p class="empty-state">Nhập tên tài khoản kỳ thủ để xem hồ sơ, gửi lời mời kết bạn hoặc chặn.</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="surface-panel panel-col">
+          <div class="panel-header">
+            <h2>Bạn bè &amp; Lời mời</h2>
+            <span id="friendsCountMeta" class="muted-meta mono-num">0 bạn bè</span>
+          </div>
+          <div class="panel-body">
+            <h3 class="sub-heading">Lời mời đang chờ</h3>
+            <div id="pendingRequestsList" class="scroll-list short-list"></div>
+
+            <div class="hairline-divider"></div>
+
+            <h3 class="sub-heading">Danh sách bạn bè</h3>
+            <div id="acceptedFriendsList" class="scroll-list"></div>
+          </div>
+        </section>
+
+        <section class="surface-panel panel-col">
+          <div class="panel-header">
+            <h2>Danh sách đã chặn (Block)</h2>
+          </div>
+          <div class="panel-body">
+            <p class="muted-note">Người chơi bị chặn sẽ không thể nhắn tin, gửi lời mời kết bạn hoặc vào cùng phòng đấu với bạn.</p>
+            <div id="blockedUsersList" class="scroll-list tall-list"></div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- GAME OVER MODAL (DISPLAYED ON BOTH SIDES WITH CLEAR WIN/LOSS) -->
+  <div id="gameOverModal" class="modal-backdrop" style="display: none;" role="dialog" aria-modal="true">
+    <div class="modal-card surface-panel game-over-card">
+      <div class="game-over-banner" id="gameOverBanner">
+        <div id="gameOverHeadline" class="game-over-headline">BẠN ĐÃ THẮNG!</div>
+        <div id="gameOverReason" class="game-over-reason">Chiếu hết (Checkmate)</div>
+      </div>
+
+      <div class="modal-body">
+        <div class="sides-result-grid">
+          <div id="resultWhiteCard" class="side-result-box"></div>
+          <div id="resultBlackCard" class="side-result-box"></div>
+        </div>
+
+        <div id="eloFormulaSummary" class="elo-formula-summary"></div>
+
+        <div class="modal-actions">
+          <button id="btnGameOverAnalyze" type="button" class="btn secondary">Phân tích Stockfish</button>
+          <button id="btnGameOverClose" type="button" class="btn primary">Đóng &amp; Tiếp tục</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- PAWN PROMOTION PICKER MODAL -->
+  <div id="promotionModal" class="modal-backdrop" style="display: none;" role="dialog" aria-modal="true">
+    <div class="modal-card surface-panel promo-card">
+      <div class="panel-header">
+        <h2>Chọn quân phong cấp</h2>
+      </div>
+      <div id="promotionOptions" class="promo-grid"></div>
+    </div>
+  </div>
+
+  <!-- PROFILE MODAL -->
+  <div id="profileModal" class="modal-backdrop" style="display: none;" role="dialog" aria-modal="true">
+    <div class="modal-card surface-panel profile-card">
+      <div class="panel-header">
+        <h2>Hồ sơ kỳ thủ</h2>
+        <button id="btnCloseProfile" type="button" class="btn ghost compact">Đóng</button>
+      </div>
+      <div id="profileModalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- CUSTOM CONFIRM / CHALLENGE / DRAW OFFER MODAL -->
+  <div id="confirmModal" class="modal-backdrop" style="display: none;" role="dialog" aria-modal="true">
+    <div class="modal-card surface-panel confirm-card">
+      <div class="panel-header">
+        <h2 id="confirmModalTitle">Xác nhận</h2>
+      </div>
+      <div class="modal-body">
+        <p id="confirmModalMessage" class="confirm-text"></p>
+        <div class="modal-actions">
+          <button id="btnConfirmCancel" type="button" class="btn ghost">Huỷ</button>
+          <button id="btnConfirmOk" type="button" class="btn primary">Đồng ý</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="pieces.js"></script>
+  <script src="learnData.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
