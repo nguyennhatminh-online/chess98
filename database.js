@@ -23,6 +23,7 @@ db.serialize(() => {
       oauth_id TEXT,
       dob TEXT DEFAULT '2000-01-01',
       gender TEXT DEFAULT 'other',
+      nationality TEXT DEFAULT 'VN',
       avatar TEXT DEFAULT 'knight',
       elo INTEGER DEFAULT 1200,
       wins INTEGER DEFAULT 0,
@@ -36,6 +37,7 @@ db.serialize(() => {
   safeAddColumn('users', 'email TEXT');
   safeAddColumn('users', 'oauth_provider TEXT');
   safeAddColumn('users', 'oauth_id TEXT');
+  safeAddColumn('users', "nationality TEXT DEFAULT 'VN'");
 
   db.run(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_users_oauth
@@ -117,6 +119,7 @@ db.serialize(() => {
       black_id INTEGER NOT NULL,
       winner_color TEXT NOT NULL,
       reason TEXT NOT NULL,
+      variant TEXT DEFAULT 'standard',
       rated INTEGER DEFAULT 1,
       white_elo_before INTEGER,
       white_elo_after INTEGER,
@@ -126,6 +129,7 @@ db.serialize(() => {
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
   `);
+  safeAddColumn('match_history', "variant TEXT DEFAULT 'standard'");
 
   db.run(`
     CREATE TABLE IF NOT EXISTS puzzle_progress (

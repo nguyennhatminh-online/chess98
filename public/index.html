@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>chess98 — Cờ Vua Trực Tuyến &amp; Stockfish API</title>
-  <meta name="description" content="Multiplayer chess platform with live Stockfish API, SVG chess pieces, ELO rating, puzzles, tournaments, social friends/block system, and Apple/Google/Facebook sign-in." />
+  <title>chess98 — Cờ Vua Trực Tuyến, Biến Thể &amp; Đấu Video Camera</title>
+  <meta name="description" content="Multiplayer chess platform with live Stockfish API, SVG chess pieces, ELO rating, variants (Chess960, Crazyhouse, Antichess, King of the Hill, Three-Check), 2-way video &amp; camera duels, puzzles, tournaments, social system, and Apple/Google/Facebook sign-in." />
   <meta property="og:title" content="chess98" />
-  <meta property="og:description" content="Multiplayer chess platform with live Stockfish API, SVG chess pieces, ELO rating, puzzles, tournaments, social friends/block system, and Apple/Google/Facebook sign-in." />
+  <meta property="og:description" content="Multiplayer chess platform with live Stockfish API, SVG chess pieces, ELO rating, variants (Chess960, Crazyhouse, Antichess, King of the Hill, Three-Check), 2-way video &amp; camera duels, puzzles, tournaments, social system, and Apple/Google/Facebook sign-in." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -16,6 +16,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 </head>
 <body>
+  <canvas id="fxConfettiCanvas" class="fx-confetti-canvas" aria-hidden="true"></canvas>
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
   <!-- AUTH SCREEN / MODAL -->
@@ -66,6 +67,11 @@
                   <option value="other">Khác</option>
                 </select>
               </div>
+            </div>
+            <div class="form-group">
+              <label for="authNationality">Quốc tịch (227 quốc gia &amp; vùng lãnh thổ)</label>
+              <input type="text" id="authNationalitySearch" class="input-field compact-search" placeholder="Tìm nhanh quốc gia (VD: Việt Nam, Japan, US)..." />
+              <select id="authNationality" class="input-field" aria-label="Quốc tịch"></select>
             </div>
             <div class="form-group">
               <label data-i18n="avatar">Biểu tượng quân cờ</label>
@@ -131,6 +137,7 @@
       <nav class="nav-links" aria-label="Điều hướng chính">
         <button type="button" class="nav-link active" data-view="play" data-i18n="nav_play">Chơi cờ</button>
         <button type="button" class="nav-link" data-view="learn" data-i18n="nav_learn">Học cờ</button>
+        <button type="button" class="nav-link" data-view="video" data-i18n="nav_video">Phòng Video</button>
         <button type="button" class="nav-link" data-view="tournament" data-i18n="nav_tournament">Giải đấu</button>
         <button type="button" class="nav-link" data-view="social" data-i18n="nav_social">Bạn bè</button>
       </nav>
@@ -165,6 +172,18 @@
 
           <div class="panel-body">
             <div class="section-block">
+              <div class="form-group">
+                <label for="roomVariantSelect">Biến thể cờ (6 chế độ)</label>
+                <select id="roomVariantSelect" class="input-field">
+                  <option value="standard">Cờ Vua Cổ Điển (Standard)</option>
+                  <option value="chess960">Chess960 (Fischer Random)</option>
+                  <option value="crazyhouse">Crazyhouse (Thả quân đã ăn)</option>
+                  <option value="antichess">Antichess (Bắt buộc ăn hết)</option>
+                  <option value="koth">Vua Lên Đồi (King of the Hill)</option>
+                  <option value="threecheck">Chiếu Tướng 3 Lần (Three-Check)</option>
+                </select>
+              </div>
+
               <div class="form-row-2">
                 <div class="form-group">
                   <label for="ratedModeSelect">Tính điểm Elo</label>
@@ -211,7 +230,18 @@
             <div class="hairline-divider"></div>
 
             <div class="section-block">
-              <h3 class="sub-heading">Đấu máy Stockfish API</h3>
+              <h3 class="sub-heading">Đấu máy Stockfish API &amp; Biến thể</h3>
+              <div class="form-group">
+                <label for="botVariantSelect">Biến thể đấu máy</label>
+                <select id="botVariantSelect" class="input-field">
+                  <option value="standard">Cờ Vua Cổ Điển (Stockfish API)</option>
+                  <option value="chess960">Chess960 (Fischer Random)</option>
+                  <option value="crazyhouse">Crazyhouse (Thả quân)</option>
+                  <option value="antichess">Antichess (Cờ Ăn Hết)</option>
+                  <option value="koth">Vua Lên Đồi (King of the Hill)</option>
+                  <option value="threecheck">Chiếu Tướng 3 Lần (Three-Check)</option>
+                </select>
+              </div>
               <div class="form-row-2">
                 <div class="form-group">
                   <label for="botDepthSelect">Độ sâu Stockfish</label>
@@ -231,7 +261,7 @@
                   </select>
                 </div>
               </div>
-              <button id="btnPlayStockfish" type="button" class="btn secondary full-width">Bắt đầu đấu Stockfish API</button>
+              <button id="btnPlayStockfish" type="button" class="btn secondary full-width">Bắt đầu đấu máy</button>
             </div>
 
             <div class="hairline-divider"></div>
@@ -268,6 +298,15 @@
           </div>
 
           <div class="board-arena-body">
+            <!-- Active Variant HUD -->
+            <div id="variantHudBar" class="variant-hud-bar" style="display: none;">
+              <div class="variant-hud-left">
+                <strong id="variantHudName">Cờ Vua Cổ Điển</strong>
+                <span id="variantHudRule" class="muted-meta"></span>
+              </div>
+              <div id="variantHudRight" class="variant-hud-right mono-num"></div>
+            </div>
+
             <!-- Top Player Bar -->
             <div class="player-clock-bar" id="topClockBar">
               <div class="player-identity">
@@ -276,6 +315,9 @@
               </div>
               <div id="topClock" class="clock-readout mono-num">10:00</div>
             </div>
+
+            <!-- Crazyhouse Top Reserve Pocket -->
+            <div id="topPocketBar" class="crazyhouse-pocket" style="display: none;"></div>
 
             <!-- Eval Bar + Chessboard -->
             <div class="board-eval-row">
@@ -287,12 +329,15 @@
                 <div id="cpScoreLabel" class="eval-cp mono-num">0.0</div>
               </div>
 
-              <div class="board-frame">
+              <div class="board-frame" id="mainBoardFrame">
                 <div id="board2DContainer" class="chess-board theme-ocean"></div>
                 <div id="board3DContainer" class="chess-board-3d" style="display: none;"></div>
                 <div id="checkBanner" class="check-banner" style="display: none;">CHIẾU TƯỚNG!</div>
               </div>
             </div>
+
+            <!-- Crazyhouse Bottom Reserve Pocket -->
+            <div id="bottomPocketBar" class="crazyhouse-pocket" style="display: none;"></div>
 
             <!-- Bottom Player Bar -->
             <div class="player-clock-bar" id="bottomClockBar">
@@ -391,6 +436,7 @@
             </div>
             <div class="segmented-mini">
               <button type="button" class="seg-mini-btn active" data-learn-tab="puzzles">Giải bài tập</button>
+              <button type="button" class="seg-mini-btn" data-learn-tab="videos">Học qua video</button>
               <button type="button" class="seg-mini-btn" data-learn-tab="lessons">Khai cuộc &amp; Tàn cuộc</button>
               <button type="button" class="seg-mini-btn" data-learn-tab="pieces">Quân cờ</button>
             </div>
@@ -420,6 +466,24 @@
               </div>
             </div>
 
+            <!-- Video Lessons Stage -->
+            <div id="videoLessonStage" class="video-lesson-stage" style="display: none;">
+              <div class="video-embed-frame">
+                <iframe id="learnVideoIframe" src="" title="Bài giảng cờ vua qua video" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+              </div>
+              <div class="video-lesson-info">
+                <div class="video-lesson-meta-row">
+                  <strong id="videoLessonTitle">Nguyên tắc vàng trong Khai cuộc Cờ Vua</strong>
+                  <span id="videoLessonInstructor" class="muted-meta"></span>
+                </div>
+                <p id="videoLessonSummary" class="muted-note"></p>
+                <div class="learn-controls-row" style="justify-content: flex-start;">
+                  <button id="btnVideoPracticeFen" type="button" class="btn secondary">Luyện thế cờ bài học với Stockfish</button>
+                  <button id="btnOpenLiveVideoFromLearn" type="button" class="btn primary">Mở Phòng Học Video 2 Chiều (Cam &amp; Mic)</button>
+                </div>
+              </div>
+            </div>
+
             <div id="pieceGuideGrid" class="piece-guide-grid" style="display: none;"></div>
           </div>
         </section>
@@ -431,6 +495,181 @@
           </div>
           <div class="panel-body">
             <div id="learnItemList" class="scroll-list tall-list"></div>
+          </div>
+        </aside>
+      </div>
+    </main>
+
+    <!-- VIEW 2.5: 2-WAY VIDEO CALL, SCREEN SHARE, PUZZLES & LIVE CAMERA DUEL -->
+    <main id="viewVideo" class="workspace-view">
+      <div class="video-studio-grid">
+        <!-- Left Panel: Create / Join Video Rooms -->
+        <aside class="surface-panel panel-col">
+          <div class="panel-header">
+            <h2>Phòng Gọi Video &amp; Cam</h2>
+            <span id="videoRoomCountMeta" class="muted-meta mono-num">0 phòng</span>
+          </div>
+          <div class="panel-body">
+            <div class="section-block">
+              <div class="form-group">
+                <label for="videoRoomTitleInput">Tên phòng học / đấu camera</label>
+                <input type="text" id="videoRoomTitleInput" class="input-field" placeholder="Lớp học Cờ Vua / Đấu Cam 1v1" maxlength="60" />
+              </div>
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label for="videoRoomModeSelect">Chế độ phòng</label>
+                  <select id="videoRoomModeSelect" class="input-field">
+                    <option value="duel">Đấu trực tiếp Camera</option>
+                    <option value="study">Học &amp; Giải Puzzles</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="videoRoomVariantSelect">Biến thể đấu Cam</label>
+                  <select id="videoRoomVariantSelect" class="input-field">
+                    <option value="standard">Cổ điển</option>
+                    <option value="chess960">Chess960</option>
+                    <option value="crazyhouse">Crazyhouse</option>
+                    <option value="antichess">Antichess</option>
+                    <option value="koth">Vua lên đồi</option>
+                    <option value="threecheck">Chiếu 3 lần</option>
+                  </select>
+                </div>
+              </div>
+              <button id="btnCreateVideoRoom" type="button" class="btn primary full-width">Tạo Phòng Video (Bật Cam/Mic)</button>
+            </div>
+
+            <div class="hairline-divider"></div>
+
+            <div class="section-block">
+              <label class="sub-heading" for="videoRoomJoinCodeInput">Vào phòng bằng mã (VD: VID-1234)</label>
+              <div class="search-row">
+                <input type="text" id="videoRoomJoinCodeInput" class="input-field mono-num" placeholder="VID-XXXX" />
+                <button id="btnJoinVideoByCode" type="button" class="btn secondary compact">Tham gia</button>
+              </div>
+            </div>
+
+            <div class="hairline-divider"></div>
+
+            <div class="section-block grow-section">
+              <h3 class="sub-heading">Phòng Video đang hoạt động</h3>
+              <div id="videoRoomsList" class="scroll-list"></div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Center Stage: 2-Way Camera Feeds + Screen Share + Live Duel / Puzzles Board -->
+        <section class="surface-panel video-stage-panel">
+          <div class="panel-header">
+            <div class="board-header-info">
+              <h2 id="activeVideoRoomTitle">Phòng Học Video &amp; Đấu Trực Tiếp Camera</h2>
+              <span id="activeVideoRoomMeta" class="muted-meta">Bật Camera/Mic hoặc tạo phòng để gọi 2 chiều, chia sẻ màn hình và đấu cờ trực tiếp</span>
+            </div>
+            <div class="toolbar-group">
+              <button id="btnCopyVideoCode" type="button" class="btn ghost compact" style="display: none;">Sao chép mã</button>
+              <div class="segmented-mini">
+                <button id="btnVideoTabDuel" type="button" class="seg-mini-btn active">Đấu trực tiếp Cam</button>
+                <button id="btnVideoTabPuzzles" type="button" class="seg-mini-btn">Chess Puzzles</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="video-stage-body">
+            <!-- Media Controls Bar -->
+            <div class="call-controls-bar">
+              <button id="btnToggleCam" type="button" class="btn secondary compact">Camera: Bật</button>
+              <button id="btnToggleMic" type="button" class="btn secondary compact">Mic: Bật</button>
+              <button id="btnShareScreen" type="button" class="btn ghost compact">Chia sẻ màn hình</button>
+              <button id="btnStartVideoDuel" type="button" class="btn primary compact">Bắt đầu Đấu Camera</button>
+              <button id="btnLeaveVideoRoom" type="button" class="btn danger compact" style="display: none;">Rời cuộc gọi</button>
+            </div>
+
+            <div id="screenShareNotice" class="screen-share-notice" style="display: none;">
+              <span id="screenShareNoticeText">Đang chia sẻ màn hình bàn cờ trực tiếp (trình duyệt chặn quay màn hình máy tính trong khung nhúng).</span>
+              <a id="linkOpenFullTab" href="./" target="_blank" rel="noopener noreferrer" class="btn secondary compact">Mở tab riêng để chia sẻ màn hình máy tính</a>
+            </div>
+
+            <!-- Live 2-Way Camera & Screen Share Grid -->
+            <div id="videoFeedsGrid" class="video-feeds-grid">
+              <div class="video-tile local-tile" id="localVideoTile">
+                <video id="localVideoEl" autoplay muted playsinline></video>
+                <div class="video-tile-overlay">
+                  <span id="localVideoLabel" class="video-name-tag">Bạn (Camera)</span>
+                  <span id="localMediaStatus" class="video-status-tag">Chưa bật cam</span>
+                </div>
+              </div>
+              <div class="video-tile empty-peer-tile" id="remotePlaceholderTile">
+                <div class="video-empty-state">
+                  <strong>Đang chờ đối thủ / học viên tham gia</strong>
+                  <span>Tạo phòng và gửi mã phòng hoặc mời bạn bè để gọi video 2 chiều, chia sẻ màn hình và đấu cờ trực tiếp.</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Interactive Live Chess Area inside Camera Call -->
+            <div class="video-chess-workspace">
+              <!-- Mode A: Live Camera Duel -->
+              <div id="videoDuelPane" class="video-chess-pane active">
+                <div class="video-duel-bar">
+                  <div class="video-duel-players">
+                    <span id="videoDuelWhiteLabel">Trắng: Chờ ghép</span>
+                    <span id="videoDuelWhiteClock" class="clock-readout mini-clock mono-num">05:00</span>
+                  </div>
+                  <div class="video-duel-meta">
+                    <span id="videoDuelVariantLabel" class="muted-meta">Cổ điển</span>
+                    <button id="btnVideoDuelResign" type="button" class="btn danger compact" style="display: none;">Đầu hàng</button>
+                  </div>
+                  <div class="video-duel-players">
+                    <span id="videoDuelBlackLabel">Đen: Chờ ghép</span>
+                    <span id="videoDuelBlackClock" class="clock-readout mini-clock mono-num">05:00</span>
+                  </div>
+                </div>
+                <div id="videoDuelPocketTop" class="crazyhouse-pocket compact-pocket" style="display: none;"></div>
+                <div class="board-frame video-board-frame" id="videoDuelBoardFrame">
+                  <div id="videoDuelBoardContainer" class="chess-board theme-ocean"></div>
+                  <div id="videoDuelCheckBanner" class="check-banner" style="display: none;">CHIẾU TƯỚNG!</div>
+                </div>
+                <div id="videoDuelPocketBottom" class="crazyhouse-pocket compact-pocket" style="display: none;"></div>
+                <div id="videoDuelStatus" class="learn-feedback">Vào cùng một phòng Video (2 người) rồi nhấn "Bắt đầu Đấu Camera" để đấu cờ trực tiếp kèm webcam 2 chiều!</div>
+              </div>
+
+              <!-- Mode B: Collaborative Chess Puzzles in Video Meeting -->
+              <div id="videoPuzzlePane" class="video-chess-pane">
+                <div class="video-puzzle-toolbar">
+                  <select id="videoPuzzleSelect" class="input-field compact"></select>
+                  <button id="btnVideoPuzzleHint" type="button" class="btn ghost compact">Gợi ý</button>
+                  <button id="btnVideoPuzzleReset" type="button" class="btn ghost compact">Làm lại</button>
+                  <button id="btnVideoPuzzleNext" type="button" class="btn primary compact">Bài tiếp</button>
+                </div>
+                <div class="board-frame video-board-frame">
+                  <div id="videoPuzzleBoardContainer" class="chess-board theme-ocean"></div>
+                  <div id="videoPuzzleCheckBanner" class="check-banner" style="display: none;">CHIẾU TƯỚNG!</div>
+                </div>
+                <div id="videoPuzzleFeedback" class="learn-feedback">Cùng nhau giải Chess Puzzles đồng bộ theo thời gian thực ngay trong cuộc gọi video!</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right Panel: Meeting Chat & Participants -->
+        <aside class="surface-panel panel-col">
+          <div class="panel-header">
+            <h2>Chat &amp; Thành viên</h2>
+            <span id="videoParticipantCount" class="muted-meta mono-num">0 người</span>
+          </div>
+          <div class="panel-body">
+            <h3 class="sub-heading">Trong cuộc gọi</h3>
+            <div id="videoParticipantsList" class="scroll-list short-list">
+              <p class="empty-state">Chưa tham gia phòng Video nào.</p>
+            </div>
+
+            <div class="hairline-divider"></div>
+
+            <h3 class="sub-heading">Trò chuyện trong cuộc họp</h3>
+            <div id="videoChatMessages" class="chat-feed video-chat-feed"></div>
+            <div class="chat-compose">
+              <input type="text" id="videoChatInput" class="input-field" placeholder="Nhắn tin trong cuộc họp..." maxlength="300" />
+              <button id="btnSendVideoChat" type="button" class="btn primary compact">Gửi</button>
+            </div>
           </div>
         </aside>
       </div>
@@ -623,8 +862,11 @@
     </div>
   </div>
 
+  <script src="countries.js"></script>
   <script src="pieces.js"></script>
+  <script src="variantEngine.js"></script>
   <script src="learnData.js"></script>
   <script src="app.js"></script>
+  <script src="videoStudio.js"></script>
 </body>
 </html>

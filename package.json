@@ -6,8 +6,8 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node server.js",
-    "build": "node --check server.js && node --check database.js && node --check server/oauthHelpers.js && node --check server/stockfishApi.js && node --check public/pieces.js && node --check public/learnData.js && node --check public/app.js",
-    "lint": "node --check server.js && node --check database.js && node --check server/oauthHelpers.js && node --check server/stockfishApi.js && node --check public/pieces.js && node --check public/learnData.js && node --check public/app.js"
+    "build": "node --check server.js && node --check database.js && node --check server/oauthHelpers.js && node --check server/stockfishApi.js && node --check public/pieces.js && node --check public/learnData.js && node --check public/countries.js && node --check public/variantEngine.js && node --check public/app.js && node --check public/videoStudio.js",
+    "lint": "node --check server.js && node --check database.js && node --check server/oauthHelpers.js && node --check server/stockfishApi.js && node --check public/pieces.js && node --check public/learnData.js && node --check public/countries.js && node --check public/variantEngine.js && node --check public/app.js && node --check public/videoStudio.js"
   },
   "engines": {
     "node": ">=18.0.0"

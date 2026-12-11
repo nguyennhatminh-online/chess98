@@ -184,9 +184,61 @@
     { type: 'p', name: 'Tốt (Pawn)', value: '1 điểm', desc: 'Đi thẳng 1 ô (hoặc 2 ô ở nước đầu), ăn chéo 1 ô. Khi lên tới hàng cuối được phong cấp thành Hậu, Xe, Tượng hoặc Mã.' }
   ];
 
+  const VIDEO_LESSONS = [
+    {
+      id: 'vid_fundamentals',
+      title: 'Nguyên tắc vàng trong Khai cuộc Cờ Vua',
+      instructor: 'HLV Chiến thuật · Chess98 Academy',
+      duration: '12:40',
+      level: 'Cơ bản',
+      category: 'Khai cuộc',
+      youtubeId: 'OCSbzArwB10',
+      summary: '3 quy tắc cốt lõi: kiểm soát trung tâm (e4, d4, e5, d5), phát triển quân nhẹ nhanh và nhập thành bảo vệ Vua sớm.',
+      practiceFen: 'r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4',
+      variant: 'standard'
+    },
+    {
+      id: 'vid_tactics_fork',
+      title: 'Chiến thuật Bắt Đôi (Fork), Ghim (Pin) & Xiên (Skewer)',
+      instructor: 'GM Tactical Lab',
+      duration: '15:18',
+      level: 'Trung bình',
+      category: 'Chiến thuật',
+      youtubeId: 'Ao9iOeK_jvU',
+      summary: 'Cách nhận diện mô hình chiến thuật ngay trong 5 giây để ăn quân và tạo đòn phối hợp quyết định.',
+      practiceFen: 'r3k2r/ppp2ppp/2n5/1N1p4/8/8/PPP2PPP/R3K2R w KQkq - 0 1',
+      variant: 'standard'
+    },
+    {
+      id: 'vid_endgame_mastery',
+      title: 'Tàn cuộc thiết yếu: Đối Vua & Phong Cấp Tốt',
+      instructor: 'Endgame Studio',
+      duration: '14:05',
+      level: 'Trung bình',
+      category: 'Tàn cuộc',
+      youtubeId: 'mCsc24k-Q8M',
+      summary: 'Nắm vững khái niệm Đối Vua (Opposition), ô then chốt và cách biến ưu thế 1 tốt thành chiến thắng tuyệt đối.',
+      practiceFen: '8/8/4k3/8/4P3/4K3/8/8 w - - 0 1',
+      variant: 'standard'
+    },
+    {
+      id: 'vid_variants_guide',
+      title: 'Làm chủ Biến Thể: Chess960, Crazyhouse, Antichess, KOTH & 3-Check',
+      instructor: 'Variant Masters',
+      duration: '11:22',
+      level: 'Nâng cao',
+      category: 'Biến thể',
+      youtubeId: '6Pqd7GhKo7U',
+      summary: 'Tư duy chiến lược cho 5 biến thể cờ vua hấp dẫn nhất: thả quân Crazyhouse, ép ăn Antichess, lên đồi KOTH và chiếu 3 lần.',
+      practiceFen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+      variant: 'koth'
+    }
+  ];
+
   global.ChessLearnData = {
     PUZZLES,
     LESSONS,
-    PIECE_GUIDE
+    PIECE_GUIDE,
+    VIDEO_LESSONS
   };
 })(typeof window !== 'undefined' ? window : globalThis);

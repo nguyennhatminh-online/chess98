@@ -15,7 +15,9 @@ let currentLang = 'vi';
 let activeChatChannel = 'global';
 let isRegisterMode = false;
 let selectedSquare = null;
+let selectedDropPiece = null;
 let lastMoveSquares = null; // { from, to }
+let lastMoveFx = null; // { to, isDrop, wasCapture }
 let boardFlipped = false;
 let currentBoardTheme = 'ocean';
 let soundMuted = false;
@@ -33,6 +35,7 @@ let solvedPuzzleIds = new Set();
 // Learn view state
 let activeLearnTab = 'puzzles';
 let activePuzzleIndex = 0;
+let activeVideoLessonIndex = 0;
 let puzzleChess = null;
 let puzzleStepIdx = 0;
 let puzzleSelectedSq = null;
@@ -300,14 +303,102 @@ document.getElementById('btnSoundToggle').onclick = () => {
   if (!soundMuted) playChessSound('notify');
 };
 
-function flashCheckBanner(bannerId) {
+function flashCheckBanner(bannerId, frameId) {
   const el = document.getElementById(bannerId);
-  if (!el) return;
-  el.style.display = 'block';
-  clearTimeout(el._timer);
-  el._timer = setTimeout(() => {
-    el.style.display = 'none';
-  }, 1900);
+  if (el) {
+    el.style.display = 'block';
+    clearTimeout(el._timer);
+    el._timer = setTimeout(() => {
+      el.style.display = 'none';
+    }, 1900);
+  }
+  if (frameId) triggerBoardShake(frameId);
+}
+
+function triggerBoardShake(frameId) {
+  const frame = document.getElementById(frameId);
+  if (!frame) return;
+  frame.classList.remove('board-shake');
+  void frame.offsetWidth;
+  frame.classList.add('board-shake');
+  setTimeout(() => frame.classList.remove('board-shake'), 420);
+}
+
+function triggerCaptureBurst(sqId) {
+  const sqEl = document.getElementById(sqId);
+  if (!sqEl) return;
+  const ring = document.createElement('div');
+  ring.className = 'capture-burst-fx';
+  sqEl.appendChild(ring);
+  setTimeout(() => ring.remove(), 450);
+}
+
+function triggerVictoryConfetti() {
+  const canvas = document.getElementById('fxConfettiCanvas');
+  if (!canvas || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+  const colors = ['#38bdf8', '#10b981', '#fbbf24', '#f472b6', '#a78bfa', '#ffffff'];
+  const pieces = Array.from({ length: 85 }, () => ({
+    x: Math.random() * canvas.width,
+    y: -20 - Math.random() * 140,
+    vx: (Math.random() - 0.5) * 4.5,
+    vy: 2.8 + Math.random() * 4.5,
+    size: 6 + Math.random() * 6,
+    rot: Math.random() * Math.PI * 2,
+    vrot: (Math.random() - 0.5) * 0.2,
+    color: colors[Math.floor(Math.random() * colors.length)]
+  }));
+
+  let frame = 0;
+  function tick() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    let alive = 0;
+    for (const p of pieces) {
+      p.x += p.vx;
+      p.y += p.vy;
+      p.vy += 0.08;
+      p.rot += p.vrot;
+      if (p.y < canvas.height + 24) {
+        alive++;
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(-p.size / 2, -p.size / 4, p.size, p.size / 2);
+        ctx.restore();
+      }
+    }
+    frame++;
+    if (alive > 0 && frame < 160) {
+      requestAnimationFrame(tick);
+    } else {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  }
+  requestAnimationFrame(tick);
+}
+
+// ==================== 227 COUNTRIES SELECTOR ====================
+
+function populateCountrySelect(selectEl, selectedCode = 'VN', filterQuery = '') {
+  if (!selectEl || !window.CountriesData) return;
+  const q = String(filterQuery || '').trim().toLowerCase();
+  const list = q
+    ? CountriesData.COUNTRIES.filter((c) => c.name.toLowerCase().includes(q) || c.code.toLowerCase().includes(q))
+    : CountriesData.COUNTRIES;
+
+  selectEl.innerHTML = list.map((c) => {
+    const flag = CountriesData.getCountryFlag(c.code);
+    const sel = c.code === selectedCode ? 'selected' : '';
+    return `<option value="${c.code}" ${sel}>${flag} ${escapeHtml(c.name)} (${c.code})</option>`;
+  }).join('');
+
+  if (!list.length) {
+    selectEl.innerHTML = '<option value="VN">🇻🇳 Việt Nam (VN)</option>';
+  }
 }
 
 // ==================== BRAND EMBLEMS & AVATAR PICKER ====================
@@ -332,6 +423,17 @@ function initStaticSvgs() {
     };
     picker.appendChild(btn);
   });
+
+  // Populate 227-country nationality dropdown on registration form
+  const natSelect = document.getElementById('authNationality');
+  const natSearch = document.getElementById('authNationalitySearch');
+  populateCountrySelect(natSelect, 'VN', '');
+  if (natSearch) {
+    natSearch.addEventListener('input', () => {
+      const currentVal = natSelect.value || 'VN';
+      populateCountrySelect(natSelect, currentVal, natSearch.value);
+    });
+  }
 }
 
 // ==================== AUTH, REMEMBER ME & OAUTH (GOOGLE, APPLE, FACEBOOK) ====================
@@ -376,6 +478,7 @@ document.getElementById('authForm').onsubmit = async (e) => {
   if (isRegisterMode) {
     payload.dob = document.getElementById('authDob').value || '2000-01-01';
     payload.gender = document.getElementById('authGender').value;
+    payload.nationality = document.getElementById('authNationality').value || 'VN';
     payload.avatar = document.getElementById('authAvatar').value || 'knight';
   }
 
@@ -498,6 +601,7 @@ socket.on('connect', () => {
 
 document.getElementById('btnLogout').onclick = async () => {
   stopBotClock();
+  if (typeof window.cleanupVideoStudioOnLogout === 'function') window.cleanupVideoStudioOnLogout();
   await apiFetch('/api/auth/logout', { method: 'POST' });
   currentUser = null;
   currentRoom = null;
@@ -520,9 +624,10 @@ function switchMainView(viewName) {
   document.querySelectorAll('.nav-link').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.view === viewName);
   });
-  const map = { play: 'viewPlay', learn: 'viewLearn', tournament: 'viewTournament', social: 'viewSocial' };
+  const map = { play: 'viewPlay', learn: 'viewLearn', video: 'viewVideo', tournament: 'viewTournament', social: 'viewSocial' };
   Object.entries(map).forEach(([k, id]) => {
-    document.getElementById(id).classList.toggle('active', k === viewName);
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle('active', k === viewName);
   });
 
   if (viewName === 'tournament') {
@@ -532,6 +637,8 @@ function switchMainView(viewName) {
     loadSocialList();
   } else if (viewName === 'learn') {
     renderLearnView();
+  } else if (viewName === 'video' && typeof window.onEnterVideoView === 'function') {
+    window.onEnterVideoView();
   }
 }
 
@@ -581,16 +688,31 @@ window.openUserProfile = async (username) => {
   }
 
   const isMe = currentUser && currentUser.id === data.id;
-  const providerTag = data.oauthProvider ? ` · Đăng nhập ${data.oauthProvider.toUpperCase()}` : '';
+  const genderMap = {
+    male: 'Nam (Male)',
+    female: 'Nữ (Female)',
+    'non-binary': 'Phi nhị nguyên (Non-binary)',
+    transgender: 'Chuyển giới (Transgender)',
+    other: 'Khác (Other)'
+  };
+  const providerLabel = data.oauthProvider
+    ? `${data.oauthProvider.toUpperCase()} OAuth`
+    : 'Tài khoản & Mật khẩu';
+  const natFormatted = window.CountriesData
+    ? CountriesData.formatCountry(data.nationality || 'VN')
+    : (data.nationality || 'VN');
+  const joinedStr = data.created_at ? new Date(data.created_at).toLocaleDateString('vi-VN') : '—';
+
   const historyRows = (data.history || []).map((m) => {
     const isWhite = m.white_id === data.id;
     const opp = isWhite ? m.black_name : m.white_name;
     const outcome = m.winner_color === 'draw' ? 'Hoà' : ((isWhite && m.winner_color === 'w') || (!isWhite && m.winner_color === 'b')) ? 'Thắng' : 'Thua';
     const cls = outcome === 'Thắng' ? 'result-label-win' : outcome === 'Thua' ? 'result-label-loss' : 'result-label-draw';
     const eloAfter = isWhite ? m.white_elo_after : m.black_elo_after;
+    const vName = ChessVariants.VARIANT_META[m.variant || 'standard']?.short || 'Standard';
     return `<div class="list-row">
       <div class="list-row-main">
-        <span class="list-row-title">vs ${escapeHtml(opp)}</span>
+        <span class="list-row-title">vs ${escapeHtml(opp)} <span class="muted-meta">· ${escapeHtml(vName)}</span></span>
         <span class="list-row-meta">${escapeHtml(m.reason)}</span>
       </div>
       <div class="list-row-actions mono-num">
@@ -604,27 +726,122 @@ window.openUserProfile = async (username) => {
     <div class="profile-header-row">
       <div class="piece-avatar-lg">${ChessPieces.getAvatarSvg(data.avatar)}</div>
       <div>
-        <h3>${escapeHtml(data.username)}</h3>
-        <div class="muted-meta">${data.online ? 'Đang trực tuyến' : 'Ngoại tuyến'}${escapeHtml(providerTag)}</div>
+        <h3>${escapeHtml(data.username)} <span class="muted-meta mono-num">#${data.id}</span></h3>
+        <div class="muted-meta">${natFormatted} · ${data.online ? '<span class="online-text">Đang trực tuyến</span>' : 'Ngoại tuyến'} (${escapeHtml(data.serverRegion || 'Offline')})</div>
       </div>
     </div>
 
     <div class="profile-stats-row mono-num">
       <div class="stat-cell"><strong>${data.elo}</strong><span>Elo</span></div>
-      <div class="stat-cell"><strong class="result-label-win">${data.wins}</strong><span>Thắng</span></div>
+      <div class="stat-cell"><strong class="result-label-win">${data.wins}</strong><span>Thắng (${data.winRate || 0}%)</span></div>
       <div class="stat-cell"><strong class="result-label-loss">${data.losses}</strong><span>Thua</span></div>
       <div class="stat-cell"><strong class="result-label-draw">${data.draws}</strong><span>Hoà</span></div>
     </div>
 
+    <div>
+      <div class="sub-heading">Toàn bộ thông tin hồ sơ</div>
+      <div class="profile-details-grid">
+        <div class="profile-detail-item">
+          <span class="profile-detail-label">ID kỳ thủ</span>
+          <span class="profile-detail-value mono-num">#${data.id}</span>
+        </div>
+        <div class="profile-detail-item">
+          <span class="profile-detail-label">Tên tài khoản</span>
+          <span class="profile-detail-value">${escapeHtml(data.username)}</span>
+        </div>
+        <div class="profile-detail-item">
+          <span class="profile-detail-label">Quốc tịch</span>
+          <span class="profile-detail-value">${escapeHtml(natFormatted)}</span>
+        </div>
+        <div class="profile-detail-item">
+          <span class="profile-detail-label">Ngày sinh (DOB)</span>
+          <span class="profile-detail-value mono-num">${escapeHtml(data.dob || '2000-01-01')}</span>
+        </div>
+        <div class="profile-detail-item">
+          <span class="profile-detail-label">Bản dạng giới</span>
+          <span class="profile-detail-value">${escapeHtml(genderMap[data.gender] || data.gender || 'Khác')}</span>
+        </div>
+        <div class="profile-detail-item">
+          <span class="profile-detail-label">Email</span>
+          <span class="profile-detail-value">${escapeHtml(data.email || 'Chưa cập nhật')}</span>
+        </div>
+        <div class="profile-detail-item">
+          <span class="profile-detail-label">Phương thức đăng nhập</span>
+          <span class="profile-detail-value">${escapeHtml(providerLabel)}</span>
+        </div>
+        <div class="profile-detail-item">
+          <span class="profile-detail-label">Biểu tượng quân cờ</span>
+          <span class="profile-detail-value">${escapeHtml(data.avatar || 'knight')}</span>
+        </div>
+        <div class="profile-detail-item">
+          <span class="profile-detail-label">Ngày tham gia</span>
+          <span class="profile-detail-value mono-num">${escapeHtml(joinedStr)}</span>
+        </div>
+        <div class="profile-detail-item">
+          <span class="profile-detail-label">Tổng số ván / Bạn bè</span>
+          <span class="profile-detail-value mono-num">${data.totalGames || 0} ván · ${data.friendsCount || 0} bạn bè</span>
+        </div>
+        <div class="profile-detail-item">
+          <span class="profile-detail-label">Bài tập đã giải</span>
+          <span class="profile-detail-value mono-num">${data.puzzlesSolvedCount || 0} / ${ChessLearnData.PUZZLES.length} bài</span>
+        </div>
+        <div class="profile-detail-item">
+          <span class="profile-detail-label">Giải đấu đã tham gia</span>
+          <span class="profile-detail-value mono-num">${data.tournamentsJoined || 0} giải</span>
+        </div>
+      </div>
+    </div>
+
     ${isMe ? `
-      <div>
-        <div class="sub-heading">Đổi biểu tượng quân cờ</div>
+      <div class="profile-edit-box">
+        <div class="sub-heading">Cập nhật hồ sơ &amp; Quốc tịch (227 quốc gia)</div>
         <div class="avatar-picker-grid" id="profileAvatarGrid"></div>
+        <div class="form-row-2" style="margin-top:8px;">
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="profileEditDob">Ngày sinh</label>
+            <input type="date" id="profileEditDob" class="input-field" value="${escapeHtml(data.dob || '2000-01-01')}" />
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="profileEditGender">Bản dạng giới</label>
+            <select id="profileEditGender" class="input-field">
+              <option value="male" ${data.gender === 'male' ? 'selected' : ''}>Nam</option>
+              <option value="female" ${data.gender === 'female' ? 'selected' : ''}>Nữ</option>
+              <option value="non-binary" ${data.gender === 'non-binary' ? 'selected' : ''}>Phi nhị nguyên</option>
+              <option value="transgender" ${data.gender === 'transgender' ? 'selected' : ''}>Chuyển giới</option>
+              <option value="other" ${data.gender === 'other' ? 'selected' : ''}>Khác</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="profileEditEmail">Email</label>
+          <input type="email" id="profileEditEmail" class="input-field" placeholder="ban@email.com" value="${escapeHtml(data.email || '')}" />
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="profileEditNat">Quốc tịch (227 lựa chọn)</label>
+          <input type="text" id="profileEditNatSearch" class="input-field compact-search" placeholder="Tìm nhanh quốc tịch..." />
+          <select id="profileEditNat" class="input-field"></select>
+        </div>
+        <button type="button" id="btnSaveProfileEdit" class="btn secondary compact" style="align-self:flex-start;">Lưu thông tin hồ sơ</button>
+      </div>
+
+      <div class="danger-zone-box">
+        <h3>Xoá tài khoản vĩnh viễn</h3>
+        <p class="muted-meta" style="margin:0;">
+          ${data.hasPassword
+            ? 'Nhập mật khẩu hiện tại của bạn để xác nhận xoá vĩnh viễn tài khoản, phiên đăng nhập và toàn bộ dữ liệu.'
+            : `Tài khoản liên kết ${escapeHtml(data.oauthProvider || 'OAuth')} không có mật khẩu — hãy nhập chính xác tên tài khoản "${escapeHtml(data.username)}" để xác nhận xoá.`}
+        </p>
+        <div class="search-row">
+          <input type="password" id="deleteAccountPassword" class="input-field" placeholder="${data.hasPassword ? 'Nhập mật khẩu để xác nhận xoá...' : 'Nhập tên tài khoản để xác nhận...'}" autocomplete="current-password" />
+          <button type="button" id="btnConfirmDeleteAccount" class="btn danger compact">Xoá tài khoản</button>
+        </div>
+        <div id="deleteAccountError" class="error-banner" style="display:none;margin-bottom:0;"></div>
       </div>
     ` : `
-      <div class="modal-actions" style="justify-content:flex-start;">
+      <div class="modal-actions" style="justify-content:flex-start;flex-wrap:wrap;">
         <button type="button" class="btn primary compact" id="btnProfileAddFriend">Kết bạn</button>
         <button type="button" class="btn secondary compact" id="btnProfileChallenge">Thách đấu</button>
+        <button type="button" class="btn secondary compact" id="btnProfileInviteVideo">Mời Đấu Camera</button>
         <button type="button" class="btn danger compact" id="btnProfileBlock">Chặn (Block)</button>
       </div>
     `}
@@ -636,24 +853,81 @@ window.openUserProfile = async (username) => {
   `;
 
   if (isMe) {
+    let chosenAvatar = data.avatar || 'knight';
     const grid = document.getElementById('profileAvatarGrid');
     ['king', 'queen', 'rook', 'bishop', 'knight', 'pawn'].forEach((av) => {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = `avatar-option-btn ${av === currentUser.avatar ? 'selected' : ''}`;
+      b.className = `avatar-option-btn ${av === chosenAvatar ? 'selected' : ''}`;
       b.innerHTML = ChessPieces.getAvatarSvg(av);
-      b.onclick = async () => {
-        const res = await apiFetch('/api/avatar', { method: 'POST', body: { avatar: av } });
-        if (res.ok) {
-          currentUser.avatar = av;
-          updateHeaderUserUI();
-          grid.querySelectorAll('.avatar-option-btn').forEach((x) => x.classList.remove('selected'));
-          b.classList.add('selected');
-          showToast('Đã cập nhật biểu tượng quân cờ.', 'success');
-        }
+      b.onclick = () => {
+        chosenAvatar = av;
+        grid.querySelectorAll('.avatar-option-btn').forEach((x) => x.classList.remove('selected'));
+        b.classList.add('selected');
       };
       grid.appendChild(b);
     });
+
+    const natSel = document.getElementById('profileEditNat');
+    const natSearch = document.getElementById('profileEditNatSearch');
+    populateCountrySelect(natSel, data.nationality || 'VN', '');
+    natSearch.addEventListener('input', () => {
+      populateCountrySelect(natSel, natSel.value || data.nationality || 'VN', natSearch.value);
+    });
+
+    document.getElementById('btnSaveProfileEdit').onclick = async () => {
+      const res = await apiFetch('/api/profile/update', {
+        method: 'POST',
+        body: {
+          dob: document.getElementById('profileEditDob').value,
+          gender: document.getElementById('profileEditGender').value,
+          email: document.getElementById('profileEditEmail').value,
+          nationality: natSel.value,
+          avatar: chosenAvatar
+        }
+      });
+      if (res.ok && res.data.user) {
+        currentUser = res.data.user;
+        updateHeaderUserUI();
+        showToast('Đã lưu toàn bộ thông tin hồ sơ!', 'success');
+        openUserProfile(currentUser.username);
+      } else {
+        showToast(res.data.error || 'Không thể lưu hồ sơ.', 'error');
+      }
+    };
+
+    document.getElementById('btnConfirmDeleteAccount').onclick = async () => {
+      const pwInput = document.getElementById('deleteAccountPassword');
+      const errBox = document.getElementById('deleteAccountError');
+      const pw = pwInput.value;
+      errBox.style.display = 'none';
+      if (!pw) {
+        errBox.style.display = 'block';
+        errBox.textContent = data.hasPassword ? 'Vui lòng nhập mật khẩu để xoá tài khoản.' : `Vui lòng nhập "${data.username}" để xác nhận.`;
+        return;
+      }
+      const res = await apiFetch('/api/auth/delete-account', {
+        method: 'POST',
+        body: { password: pw }
+      });
+      if (!res.ok) {
+        errBox.style.display = 'block';
+        errBox.textContent = res.data.error || 'Không thể xoá tài khoản.';
+        return;
+      }
+      // Clean logout & reset state
+      stopBotClock();
+      if (typeof window.cleanupVideoStudioOnLogout === 'function') window.cleanupVideoStudioOnLogout();
+      modal.style.display = 'none';
+      currentUser = null;
+      currentRoom = null;
+      isBotMatch = false;
+      document.getElementById('desktop').style.display = 'none';
+      document.getElementById('authModal').style.display = 'flex';
+      document.getElementById('authUsername').value = '';
+      document.getElementById('authPassword').value = '';
+      showToast('Tài khoản đã được xoá vĩnh viễn.', 'info');
+    };
   } else {
     document.getElementById('btnProfileAddFriend').onclick = async () => {
       const res = await apiFetch('/api/friends/request', { method: 'POST', body: { targetUsername: data.username } });
@@ -667,6 +941,12 @@ window.openUserProfile = async (username) => {
     document.getElementById('btnProfileChallenge').onclick = () => {
       challengeFriend(data.id, data.username);
       modal.style.display = 'none';
+    };
+    document.getElementById('btnProfileInviteVideo').onclick = () => {
+      modal.style.display = 'none';
+      if (typeof window.inviteUserToVideoDuel === 'function') {
+        window.inviteUserToVideoDuel(data.id, data.username);
+      }
     };
     document.getElementById('btnProfileBlock').onclick = async () => {
       await blockUser(data.id);
@@ -915,15 +1195,18 @@ document.getElementById('btnCreateRoom').onclick = () => {
   isBotMatch = false;
   lastGameOverRoomId = null;
   const cfg = getTimeSettingsFromUI();
+  const variant = document.getElementById('roomVariantSelect').value || 'standard';
   socket.emit('create_room', {
     serverRegion: document.getElementById('serverSelect').value,
+    variant,
     ...cfg
   });
 };
 
-function startStockfishBotMatch(customFen = START_FEN) {
+function startStockfishBotMatch(customFen = null, overrideVariant = null) {
   stopBotClock();
   const cfg = getTimeSettingsFromUI();
+  const variant = overrideVariant || document.getElementById('botVariantSelect').value || 'standard';
   botDepth = Number(document.getElementById('botDepthSelect').value) || 12;
   const sideChoice = document.getElementById('botSideSelect').value;
   botUserSide = sideChoice === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : sideChoice;
@@ -934,26 +1217,34 @@ function startStockfishBotMatch(customFen = START_FEN) {
   capturedByBlack = [];
   matchMovesLog = [];
   selectedSquare = null;
+  selectedDropPiece = null;
   lastMoveSquares = null;
+  lastMoveFx = null;
   lastGameOverRoomId = null;
 
-  const chess = new Chess(customFen);
-  lastFenTracked = chess.fen();
+  const engine = customFen
+    ? new ChessVariants.VariantChess(variant, { variant, fen: customFen })
+    : new ChessVariants.VariantChess(variant);
+  lastFenTracked = engine.fen();
 
   const botEloMap = { 4: 1100, 8: 1750, 12: 2450, 15: 3200 };
+  const vMeta = ChessVariants.VARIANT_META[variant] || ChessVariants.VARIANT_META.standard;
   const botPlayer = {
     id: -19,
-    username: `Stockfish API (Depth ${botDepth})`,
+    username: variant === 'standard' || variant === 'chess960' || variant === 'koth' || variant === 'threecheck'
+      ? `Stockfish API (${vMeta.badge} · D${botDepth})`
+      : `Bot ${vMeta.short}`,
     elo: botEloMap[botDepth] || 2450,
     avatar: 'king'
   };
 
   currentRoom = {
     id: 'SF-' + Math.floor(1000 + Math.random() * 9000),
+    variant,
     white: botUserSide === 'w' ? currentUser : botPlayer,
     black: botUserSide === 'b' ? currentUser : botPlayer,
-    chess,
-    fen: chess.fen(),
+    engine,
+    fen: engine.fen(),
     clockMode: cfg.clockMode,
     rated: false,
     whiteTime: cfg.baseSeconds,
@@ -962,7 +1253,7 @@ function startStockfishBotMatch(customFen = START_FEN) {
     blackDelayLeft: cfg.delaySeconds,
     delaySeconds: cfg.delaySeconds,
     incrementSeconds: cfg.incrementSeconds,
-    activeClock: chess.turn(),
+    activeClock: engine.turn(),
     ended: false
   };
 
@@ -998,56 +1289,85 @@ function startStockfishBotMatch(customFen = START_FEN) {
     updateClockBarsUI();
   }, 1000);
 
-  // If user chose Black (or custom FEN starts with bot's turn), trigger Stockfish immediately!
-  if (currentRoom.chess.turn() !== botUserSide) {
+  if (currentRoom.engine.turn() !== botUserSide) {
     requestStockfishBotTurn();
   }
 }
 
-document.getElementById('btnPlayStockfish').onclick = () => startStockfishBotMatch(START_FEN);
+document.getElementById('btnPlayStockfish').onclick = () => startStockfishBotMatch(null, null);
 
 async function requestStockfishBotTurn() {
   if (!currentRoom || !isBotMatch || currentRoom.ended || botThinking) return;
   botThinking = true;
-  document.getElementById('engineStatusMeta').textContent = `Stockfish API đang tính nước (Depth ${botDepth})...`;
+  const eng = currentRoom.engine;
+  const variant = eng.variant;
+  document.getElementById('engineStatusMeta').textContent = `Stockfish / Variant Bot đang tính nước (${ChessVariants.VARIANT_META[variant].short})...`;
 
-  const { ok, data: evalRes } = await apiFetch('/api/stockfish/eval', {
-    method: 'POST',
-    body: { fen: currentRoom.fen, depth: botDepth }
-  });
+  let chosenInput = null;
+  let evalRes = null;
+
+  // Use live Stockfish API for standard, chess960, koth, threecheck
+  if (variant === 'standard' || variant === 'chess960' || variant === 'koth' || variant === 'threecheck') {
+    // Check immediate variant tactical win first (e.g., King to hill in KOTH, or 3rd check in Three-Check)
+    if (variant === 'koth') {
+      const hillWin = eng.moves().find((m) => m.piece === 'k' && ChessVariants.HILL_SQUARES.includes(m.to));
+      if (hillWin) chosenInput = { from: hillWin.from, to: hillWin.to, promotion: hillWin.promotion || 'q' };
+    } else if (variant === 'threecheck' && (eng.checksGiven[eng.turn()] || 0) >= 2) {
+      const checkWin = eng.moves().find((m) => m.san && (m.san.includes('+') || m.san.includes('#')));
+      if (checkWin) chosenInput = { from: checkWin.from, to: checkWin.to, promotion: checkWin.promotion || 'q' };
+    }
+
+    if (!chosenInput) {
+      const { ok, data } = await apiFetch('/api/stockfish/eval', {
+        method: 'POST',
+        body: { fen: currentRoom.fen, depth: botDepth }
+      });
+      if (ok && data) {
+        evalRes = data;
+        if (data.bestMove && data.bestMove.length >= 4) {
+          chosenInput = {
+            from: data.bestMove.slice(0, 2),
+            to: data.bestMove.slice(2, 4),
+            promotion: data.bestMove[4] || 'q'
+          };
+        }
+      }
+    }
+  } else {
+    // Antichess & Crazyhouse: slight natural delay + smart variant bot
+    await new Promise((r) => setTimeout(r, 340));
+    const vMove = eng.chooseVariantBotMove();
+    if (vMove) {
+      chosenInput = vMove.drop
+        ? { drop: vMove.drop, to: vMove.to }
+        : { from: vMove.from, to: vMove.to, promotion: vMove.promotion || 'q' };
+    }
+  }
 
   botThinking = false;
   if (!currentRoom || !isBotMatch || currentRoom.ended) return;
 
-  if (ok && evalRes) {
+  if (evalRes) {
     updateEvalSidebar(currentRoom.fen, evalRes.centipawns || 0, evalRes.mate, evalRes.engine, evalRes.continuation);
   }
 
-  let bestMove = evalRes?.bestMove;
-  if (!bestMove || bestMove.length < 4) {
-    const legal = currentRoom.chess.moves({ verbose: true });
-    if (!legal.length) return;
-    const pick = legal[0];
-    bestMove = `${pick.from}${pick.to}${pick.promotion || ''}`;
+  let bMove = chosenInput ? eng.move(chosenInput) : null;
+  if (!bMove) {
+    const fallback = eng.chooseVariantBotMove();
+    if (!fallback) return;
+    bMove = eng.move(fallback.drop ? { drop: fallback.drop, to: fallback.to } : { from: fallback.from, to: fallback.to, promotion: fallback.promotion || 'q' });
   }
-
-  const bFrom = bestMove.slice(0, 2);
-  const bTo = bestMove.slice(2, 4);
-  const bPromo = bestMove[4] || 'q';
-
-  const botFenBefore = currentRoom.chess.fen();
-  const bpFrom = currentRoom.chess.get(bFrom);
-  const bMove = currentRoom.chess.move({ from: bFrom, to: bTo, promotion: bPromo });
   if (!bMove) return;
 
-  if (bMove.color === 'w') {
+  const moverColor = bMove.color;
+  if (moverColor === 'w') {
     currentRoom.whiteTime = Math.min(86400, currentRoom.whiteTime + (currentRoom.incrementSeconds || 0));
   } else {
     currentRoom.blackTime = Math.min(86400, currentRoom.blackTime + (currentRoom.incrementSeconds || 0));
   }
 
   if (currentRoom.clockMode === 'auto') {
-    currentRoom.activeClock = currentRoom.chess.turn();
+    currentRoom.activeClock = eng.turn();
     if (currentRoom.activeClock === 'w') currentRoom.whiteDelayLeft = currentRoom.delaySeconds || 0;
     else currentRoom.blackDelayLeft = currentRoom.delaySeconds || 0;
   }
@@ -1057,52 +1377,48 @@ async function requestStockfishBotTurn() {
     else capturedByBlack.push({ color: 'w', type: bMove.captured });
   }
 
-  currentRoom.fen = currentRoom.chess.fen();
+  currentRoom.fen = eng.fen();
   lastFenTracked = currentRoom.fen;
-  lastMoveSquares = { from: bFrom, to: bTo };
-  const inCheck = chessInCheck(currentRoom.chess);
+  lastMoveSquares = bMove.drop ? { from: bMove.to, to: bMove.to } : { from: bMove.from, to: bMove.to };
+  lastMoveFx = { to: bMove.to, isDrop: Boolean(bMove.drop), wasCapture: Boolean(bMove.captured) };
+  const inCheck = eng.inCheck();
 
   matchMovesLog.push({
     san: bMove.san,
     from: bMove.from,
     to: bMove.to,
+    drop: bMove.drop || null,
     color: bMove.color,
     inCheck,
-    fenBefore: botFenBefore,
+    fenBefore: bMove.fenBefore,
     fenAfter: currentRoom.fen
   });
 
-  animatePieceGlide(bFrom, bTo, bpFrom, () => {
+  const finalizeBotMove = () => {
     playMoveAudio(bMove, inCheck);
-    if (inCheck) flashCheckBanner('checkBanner');
+    if (inCheck) flashCheckBanner('checkBanner', 'mainBoardFrame');
+    syncRoomUI();
     renderBoard2D(currentRoom.fen);
+    if (bMove.captured) triggerCaptureBurst(`sq_${bMove.to}`);
     renderCapturedTrays();
     renderMoveHistory();
     updateClockBarsUI();
     if (scene3DInit) rebuild3DPieces(currentRoom.fen);
+    checkBotGameOver(moverColor);
+  };
 
-    checkBotGameOver();
-  });
+  if (bMove.drop) {
+    finalizeBotMove();
+  } else {
+    animatePieceGlide(bMove.from, bMove.to, { color: bMove.color, type: bMove.piece }, finalizeBotMove);
+  }
 }
 
-function checkBotGameOver() {
+function checkBotGameOver(lastMoverColor) {
   if (!currentRoom || !isBotMatch || currentRoom.ended) return false;
-  const c = currentRoom.chess;
-  if (chessIsCheckmate(c)) {
-    const winner = c.turn() === 'w' ? 'b' : 'w';
-    finishBotMatch(winner, 'Chiếu hết (Checkmate)');
-    return true;
-  }
-  if (chessIsStalemate(c)) {
-    finishBotMatch('draw', 'Hết nước đi (Stalemate)');
-    return true;
-  }
-  if (chessIsThreefold(c)) {
-    finishBotMatch('draw', 'Hoà do lặp lại 3 lần');
-    return true;
-  }
-  if (chessIsInsufficient(c) || chessIsDraw(c)) {
-    finishBotMatch('draw', 'Hoà cờ (Draw)');
+  const over = currentRoom.engine.getGameOverStatus(lastMoverColor);
+  if (over.over) {
+    finishBotMatch(over.winnerColor, over.reason);
     return true;
   }
   return false;
@@ -1115,6 +1431,7 @@ function finishBotMatch(winnerColor, reason) {
 
   const payload = {
     roomId: currentRoom.id,
+    variant: currentRoom.variant || 'standard',
     winnerColor,
     reason,
     rated: false,
@@ -1151,11 +1468,13 @@ socket.on('rooms_update', (roomsList) => {
   list.innerHTML = roomsList.map((r) => {
     const mins = Math.round((r.baseSeconds || 600) / 60);
     const label = r.rated ? 'Rated' : 'Giao hữu';
+    const vMeta = ChessVariants.VARIANT_META[r.variant || 'standard'] || ChessVariants.VARIANT_META.standard;
+    const vTag = r.variant && r.variant !== 'standard' ? ` · ${vMeta.badge}` : '';
     const trnTag = r.tournamentId ? ` · Giải ${escapeHtml(r.tournamentId)}` : '';
     return `
       <div class="list-row">
         <div class="list-row-main">
-          <span class="list-row-title mono-num">${escapeHtml(r.id)} · ${mins}+${r.incrementSeconds} · ${label}${trnTag}</span>
+          <span class="list-row-title mono-num">${escapeHtml(r.id)} · ${mins}+${r.incrementSeconds} · ${label}${vTag}${trnTag}</span>
           <span class="list-row-meta">${escapeHtml(r.white)} vs ${escapeHtml(r.black)}</span>
         </div>
         <div class="list-row-actions">
@@ -1175,16 +1494,18 @@ window.joinRoom = (roomId) => {
 socket.on('room_joined', (room) => {
   stopBotClock();
   isBotMatch = false;
-  currentRoom = room;
+  const eng = new ChessVariants.VariantChess(room.variant || 'standard', room);
+  currentRoom = { ...room, engine: eng };
   lastGameOverRoomId = null;
-  lastFenTracked = room.fen;
+  lastFenTracked = eng.fen();
   selectedSquare = null;
+  selectedDropPiece = null;
   lastMoveSquares = null;
+  lastMoveFx = null;
   capturedByWhite = [];
   capturedByBlack = [];
   matchMovesLog = room.movesHistory || [];
 
-  // Reconstruct captured pieces from movesHistory if joining mid-game
   matchMovesLog.forEach((m) => {
     if (m.captured) {
       if (m.color === 'w') capturedByWhite.push({ color: 'b', type: m.captured });
@@ -1192,7 +1513,6 @@ socket.on('room_joined', (room) => {
     }
   });
 
-  // Auto-flip board so user's color is always at the bottom
   if (currentUser && room.black && room.black.id === currentUser.id) {
     boardFlipped = true;
   } else {
@@ -1211,15 +1531,84 @@ socket.on('room_joined', (room) => {
 socket.on('error_msg', (msg) => showToast(msg, 'error'));
 socket.on('toast_msg', (msg) => showToast(msg, 'info'));
 
+function updateVariantHud(engine) {
+  const hud = document.getElementById('variantHudBar');
+  if (!hud) return;
+  if (!engine || engine.variant === 'standard') {
+    hud.style.display = 'none';
+    return;
+  }
+  const meta = ChessVariants.VARIANT_META[engine.variant] || ChessVariants.VARIANT_META.standard;
+  hud.style.display = 'flex';
+  document.getElementById('variantHudName').textContent = meta.name;
+  document.getElementById('variantHudRule').textContent = meta.desc;
+
+  let rightText = '';
+  if (engine.variant === 'chess960') {
+    rightText = `Vị trí #${engine.chess960Id ?? 0}`;
+  } else if (engine.variant === 'threecheck') {
+    rightText = `Chiếu: Trắng ${engine.checksGiven.w}/3 · Đen ${engine.checksGiven.b}/3`;
+  } else if (engine.variant === 'antichess') {
+    rightText = engine.hasMandatoryCapture() ? 'BẮT BUỘC ĂN QUÂN!' : 'Ăn hết / Mất hết quân thắng';
+  } else if (engine.variant === 'koth') {
+    rightText = 'Đích: d4 · e4 · d5 · e5';
+  } else if (engine.variant === 'crazyhouse') {
+    rightText = 'Nhấn quân trong Kho để thả';
+  }
+  document.getElementById('variantHudRight').textContent = rightText;
+}
+
+function renderCrazyhousePockets(engine, topBarId, bottomBarId, flipped, canDropColor, activeDropPiece, onPickDrop) {
+  const topEl = document.getElementById(topBarId);
+  const botEl = document.getElementById(bottomBarId);
+  if (!topEl || !botEl) return;
+  if (!engine || engine.variant !== 'crazyhouse') {
+    topEl.style.display = 'none';
+    botEl.style.display = 'none';
+    return;
+  }
+
+  topEl.style.display = 'flex';
+  botEl.style.display = 'flex';
+  const topColor = flipped ? 'w' : 'b';
+  const botColor = flipped ? 'b' : 'w';
+  const types = ['q', 'r', 'b', 'n', 'p'];
+
+  const renderOne = (el, color) => {
+    const pocket = engine.pockets?.[color] || {};
+    const label = color === 'w' ? 'Kho Trắng:' : 'Kho Đen:';
+    const isMyTurnToDrop = canDropColor === color;
+    el.innerHTML = `<span class="pocket-label">${label}</span>`;
+    types.forEach((t) => {
+      const count = pocket[t] || 0;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `pocket-piece-btn ${isMyTurnToDrop && activeDropPiece === t ? 'selected-drop' : ''}`;
+      btn.disabled = !isMyTurnToDrop || count <= 0;
+      btn.innerHTML = `${ChessPieces.getPieceSvg(color, t)}<span class="pocket-count mono-num">${count}</span>`;
+      btn.onclick = () => {
+        if (onPickDrop) onPickDrop(activeDropPiece === t ? null : t);
+      };
+      el.appendChild(btn);
+    });
+  };
+
+  renderOne(topEl, topColor);
+  renderOne(botEl, botColor);
+}
+
 function syncRoomUI() {
   if (!currentRoom) return;
+  const vMeta = ChessVariants.VARIANT_META[currentRoom.variant || 'standard'] || ChessVariants.VARIANT_META.standard;
   const modeTag = currentRoom.rated ? 'Rated (Tính Elo)' : 'Giao hữu';
   const trnPrefix = currentRoom.tournamentId ? `Giải ${currentRoom.tournamentId} · ` : '';
+  const varTag = currentRoom.variant && currentRoom.variant !== 'standard' ? ` · ${vMeta.short}` : '';
   document.getElementById('roomTitle').textContent = isBotMatch
-    ? `Đấu Stockfish API · ${currentRoom.id}`
-    : `${trnPrefix}Phòng ${currentRoom.id} · ${modeTag}`;
+    ? `Đấu máy${varTag} · ${currentRoom.id}`
+    : `${trnPrefix}Phòng ${currentRoom.id}${varTag} · ${modeTag}`;
 
   document.getElementById('btnManualClock').style.display = currentRoom.clockMode === 'manual' ? 'inline-flex' : 'none';
+  updateVariantHud(currentRoom.engine);
   updateClockBarsUI();
 }
 
@@ -1297,27 +1686,40 @@ function renderChessBoardTo(containerId, fen, options = {}) {
   const {
     flipped = false,
     selectedSq = null,
+    selectedDrop = null,
     lastMove = null,
+    moveFx = null,
     hintSquares = [],
+    engine = null,
     onSquareClickHandler = null,
     idPrefix = 'sq_'
   } = options;
 
-  const chess = new Chess(fen);
-  const board = chess.board();
+  const activeEngine = engine || new ChessVariants.VariantChess('standard', { variant: 'standard', fen });
+  const board = activeEngine.board();
   const container = document.getElementById(containerId);
+  if (!container) return;
   container.innerHTML = '';
 
   const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
-  const inCheck = chessInCheck(chess);
-  const checkedKingSq = inCheck ? findKingSquare(chess, chess.turn()) : null;
+  const inCheck = chessInCheck(activeEngine);
+  const checkedKingSq = inCheck ? findKingSquare(activeEngine, activeEngine.turn()) : null;
+  const isKoth = activeEngine.variant === 'koth';
 
   const legalTargets = new Map();
-  if (selectedSq) {
-    const moves = chess.moves({ square: selectedSq, verbose: true });
+  if (selectedDrop && activeEngine.variant === 'crazyhouse') {
+    const drops = activeEngine.legalDrops(selectedDrop);
+    for (const d of drops) legalTargets.set(d.to, false);
+  } else if (selectedSq) {
+    const moves = activeEngine.moves({ square: selectedSq, verbose: true });
     for (const m of moves) {
       legalTargets.set(m.to, Boolean(m.captured));
     }
+  }
+
+  const forcedCaptureOrigins = new Set();
+  if (activeEngine.variant === 'antichess' && activeEngine.hasMandatoryCapture()) {
+    activeEngine.moves().forEach((m) => forcedCaptureOrigins.add(m.from));
   }
 
   for (let rowIdx = 0; rowIdx < 8; rowIdx++) {
@@ -1329,12 +1731,13 @@ function renderChessBoardTo(containerId, fen, options = {}) {
       const sqDiv = document.createElement('div');
       sqDiv.id = `${idPrefix}${sqName}`;
       sqDiv.className = `sq ${(r + c) % 2 === 0 ? 'light' : 'dark'}`;
+      if (isKoth && ChessVariants.HILL_SQUARES.includes(sqName)) sqDiv.classList.add('hill-sq');
+      if (forcedCaptureOrigins.has(sqName)) sqDiv.classList.add('forced-capture-from');
       if (selectedSq === sqName) sqDiv.classList.add('selected');
       if (lastMove && (lastMove.from === sqName || lastMove.to === sqName)) sqDiv.classList.add('last-move-sq');
       if (checkedKingSq === sqName) sqDiv.classList.add('king-in-check');
       if (hintSquares.includes(sqName)) sqDiv.classList.add('hint-sq');
 
-      // Rank & file coordinates along edges
       if (colIdx === 0) {
         const rankSpan = document.createElement('span');
         rankSpan.className = 'coord-rank';
@@ -1352,6 +1755,9 @@ function renderChessBoardTo(containerId, fen, options = {}) {
       if (piece) {
         const wrap = document.createElement('div');
         wrap.className = 'piece-wrapper';
+        if (moveFx && moveFx.to === sqName) {
+          wrap.classList.add(moveFx.isDrop ? 'piece-dropped' : 'piece-landed');
+        }
         wrap.innerHTML = ChessPieces.getPieceSvg(piece.color, piece.type);
         sqDiv.appendChild(wrap);
       }
@@ -1370,14 +1776,42 @@ function renderChessBoardTo(containerId, fen, options = {}) {
   }
 }
 
+function getMainPlayableColor() {
+  if (!currentRoom || currentRoom.ended || !currentRoom.engine) return null;
+  const turn = currentRoom.engine.turn();
+  if (isBotMatch) return !botThinking && turn === botUserSide ? turn : null;
+  if (!currentRoom.white || !currentRoom.black || !currentUser) return null;
+  if (turn === 'w' && currentUser.id === currentRoom.white.id) return 'w';
+  if (turn === 'b' && currentUser.id === currentRoom.black.id) return 'b';
+  return null;
+}
+
 function renderBoard2D(fen) {
-  renderChessBoardTo('board2DContainer', fen, {
+  const eng = currentRoom?.engine || new ChessVariants.VariantChess('standard', { variant: 'standard', fen });
+  renderChessBoardTo('board2DContainer', eng.fen(), {
     flipped: boardFlipped,
     selectedSq: selectedSquare,
+    selectedDrop: selectedDropPiece,
     lastMove: lastMoveSquares,
+    moveFx: lastMoveFx,
+    engine: eng,
     onSquareClickHandler: onMainSquareClick,
     idPrefix: 'sq_'
   });
+  renderCrazyhousePockets(
+    eng,
+    'topPocketBar',
+    'bottomPocketBar',
+    boardFlipped,
+    getMainPlayableColor(),
+    selectedDropPiece,
+    (pieceType) => {
+      selectedSquare = null;
+      selectedDropPiece = pieceType;
+      renderBoard2D(eng.fen());
+    }
+  );
+  updateVariantHud(eng);
 }
 
 function animatePieceGlide(fromSq, toSq, pieceObj, onComplete) {
@@ -1462,12 +1896,14 @@ function renderMoveHistory() {
 
 // ==================== PAWN PROMOTION PICKER ====================
 
-function pickPromotionPiece(color) {
+function pickPromotionPiece(color, allowKing = false) {
   return new Promise((resolve) => {
     const modal = document.getElementById('promotionModal');
     const grid = document.getElementById('promotionOptions');
     grid.innerHTML = '';
-    ['q', 'r', 'b', 'n'].forEach((type) => {
+    const choices = allowKing ? ['q', 'r', 'b', 'n', 'k'] : ['q', 'r', 'b', 'n'];
+    grid.style.gridTemplateColumns = `repeat(${choices.length}, 1fr)`;
+    choices.forEach((type) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'promo-choice-btn';
@@ -1482,14 +1918,14 @@ function pickPromotionPiece(color) {
   });
 }
 
-// ==================== BOARD CLICK & MOVE EXECUTION ====================
+// ==================== BOARD CLICK & MOVE EXECUTION (ALL 6 VARIANTS) ====================
 
 async function onMainSquareClick(sqName) {
-  if (!currentRoom || currentRoom.ended) return;
+  if (!currentRoom || currentRoom.ended || !currentRoom.engine) return;
   if (isBotMatch && botThinking) return;
 
-  const chess = new Chess(currentRoom.fen);
-  const turn = chess.turn();
+  const eng = currentRoom.engine;
+  const turn = eng.turn();
 
   // Enforce side ownership
   if (isBotMatch) {
@@ -1500,26 +1936,47 @@ async function onMainSquareClick(sqName) {
     if (turn === 'b' && currentUser.id !== currentRoom.black.id) return;
   }
 
+  // Handle Crazyhouse pocket drop!
+  if (selectedDropPiece && eng.variant === 'crazyhouse') {
+    const dropPiece = selectedDropPiece;
+    const legalDrops = eng.legalDrops(dropPiece);
+    const matchedDrop = legalDrops.find((d) => d.to === sqName);
+    selectedDropPiece = null;
+    if (!matchedDrop) {
+      renderBoard2D(eng.fen());
+      return;
+    }
+
+    if (isBotMatch) {
+      const moveObj = eng.move({ drop: dropPiece, to: sqName });
+      if (!moveObj) { renderBoard2D(eng.fen()); return; }
+      finishLocalUserMove(moveObj);
+    } else {
+      socket.emit('make_move', { roomId: currentRoom.id, drop: dropPiece, to: sqName });
+      renderBoard2D(eng.fen());
+    }
+    return;
+  }
+
   if (!selectedSquare) {
-    const p = chess.get(sqName);
+    const p = eng.get(sqName);
     if (p && p.color === turn) {
       selectedSquare = sqName;
-      renderBoard2D(currentRoom.fen);
+      renderBoard2D(eng.fen());
     }
     return;
   }
 
   if (selectedSquare === sqName) {
     selectedSquare = null;
-    renderBoard2D(currentRoom.fen);
+    renderBoard2D(eng.fen());
     return;
   }
 
-  // Allow switching selection to another friendly piece directly
-  const clickedPiece = chess.get(sqName);
+  const clickedPiece = eng.get(sqName);
   if (clickedPiece && clickedPiece.color === turn) {
     selectedSquare = sqName;
-    renderBoard2D(currentRoom.fen);
+    renderBoard2D(eng.fen());
     return;
   }
 
@@ -1527,71 +1984,28 @@ async function onMainSquareClick(sqName) {
   const toSq = sqName;
   selectedSquare = null;
 
-  // Verify legality before animating or emitting
-  const legalMoves = chess.moves({ square: fromSq, verbose: true }).filter((m) => m.to === toSq);
+  const legalMoves = eng.moves({ square: fromSq }).filter((m) => m.to === toSq);
   if (!legalMoves.length) {
-    renderBoard2D(currentRoom.fen);
+    if (eng.variant === 'antichess' && eng.hasMandatoryCapture()) {
+      showToast('Luật Antichess: Bạn BẮT BUỘC phải ăn quân!', 'error');
+    }
+    renderBoard2D(eng.fen());
     return;
   }
 
   let promotion = undefined;
   if (legalMoves.some((m) => m.promotion)) {
-    promotion = await pickPromotionPiece(turn);
+    promotion = await pickPromotionPiece(turn, eng.variant === 'antichess');
   }
 
   if (isBotMatch) {
-    const fenBefore = currentRoom.chess.fen();
-    const pFrom = currentRoom.chess.get(fromSq);
-    const moveObj = currentRoom.chess.move({ from: fromSq, to: toSq, promotion });
+    const pFrom = eng.get(fromSq);
+    const moveObj = eng.move({ from: fromSq, to: toSq, promotion });
     if (!moveObj) {
-      renderBoard2D(currentRoom.fen);
+      renderBoard2D(eng.fen());
       return;
     }
-
-    if (moveObj.color === 'w') {
-      currentRoom.whiteTime = Math.min(86400, currentRoom.whiteTime + (currentRoom.incrementSeconds || 0));
-    } else {
-      currentRoom.blackTime = Math.min(86400, currentRoom.blackTime + (currentRoom.incrementSeconds || 0));
-    }
-    if (currentRoom.clockMode === 'auto') {
-      currentRoom.activeClock = currentRoom.chess.turn();
-      if (currentRoom.activeClock === 'w') currentRoom.whiteDelayLeft = currentRoom.delaySeconds || 0;
-      else currentRoom.blackDelayLeft = currentRoom.delaySeconds || 0;
-    }
-
-    if (moveObj.captured) {
-      if (moveObj.color === 'w') capturedByWhite.push({ color: 'b', type: moveObj.captured });
-      else capturedByBlack.push({ color: 'w', type: moveObj.captured });
-    }
-
-    currentRoom.fen = currentRoom.chess.fen();
-    lastFenTracked = currentRoom.fen;
-    lastMoveSquares = { from: fromSq, to: toSq };
-    const inCheck = chessInCheck(currentRoom.chess);
-
-    matchMovesLog.push({
-      san: moveObj.san,
-      from: moveObj.from,
-      to: moveObj.to,
-      color: moveObj.color,
-      inCheck,
-      fenBefore,
-      fenAfter: currentRoom.fen
-    });
-
-    animatePieceGlide(fromSq, toSq, pFrom, async () => {
-      playMoveAudio(moveObj, inCheck);
-      if (inCheck) flashCheckBanner('checkBanner');
-      renderBoard2D(currentRoom.fen);
-      renderCapturedTrays();
-      renderMoveHistory();
-      updateClockBarsUI();
-      if (scene3DInit) rebuild3DPieces(currentRoom.fen);
-
-      if (!checkBotGameOver()) {
-        await requestStockfishBotTurn();
-      }
-    });
+    animatePieceGlide(fromSq, toSq, pFrom, () => finishLocalUserMove(moveObj));
   } else {
     socket.emit('make_move', {
       roomId: currentRoom.id,
@@ -1599,24 +2013,79 @@ async function onMainSquareClick(sqName) {
       to: toSq,
       promotion: promotion || 'q'
     });
-    renderBoard2D(currentRoom.fen);
+    renderBoard2D(eng.fen());
   }
 }
 
-socket.on('move_made', ({ fen, move, inCheck, activeClock, whiteTime, blackTime }) => {
+async function finishLocalUserMove(moveObj) {
+  const eng = currentRoom.engine;
+  if (moveObj.color === 'w') {
+    currentRoom.whiteTime = Math.min(86400, currentRoom.whiteTime + (currentRoom.incrementSeconds || 0));
+  } else {
+    currentRoom.blackTime = Math.min(86400, currentRoom.blackTime + (currentRoom.incrementSeconds || 0));
+  }
+  if (currentRoom.clockMode === 'auto') {
+    currentRoom.activeClock = eng.turn();
+    if (currentRoom.activeClock === 'w') currentRoom.whiteDelayLeft = currentRoom.delaySeconds || 0;
+    else currentRoom.blackDelayLeft = currentRoom.delaySeconds || 0;
+  }
+
+  if (moveObj.captured) {
+    if (moveObj.color === 'w') capturedByWhite.push({ color: 'b', type: moveObj.captured });
+    else capturedByBlack.push({ color: 'w', type: moveObj.captured });
+  }
+
+  currentRoom.fen = eng.fen();
+  lastFenTracked = currentRoom.fen;
+  lastMoveSquares = moveObj.drop ? { from: moveObj.to, to: moveObj.to } : { from: moveObj.from, to: moveObj.to };
+  lastMoveFx = { to: moveObj.to, isDrop: Boolean(moveObj.drop), wasCapture: Boolean(moveObj.captured) };
+  const inCheck = eng.inCheck();
+
+  matchMovesLog.push({
+    san: moveObj.san,
+    from: moveObj.from,
+    to: moveObj.to,
+    drop: moveObj.drop || null,
+    color: moveObj.color,
+    inCheck,
+    fenBefore: moveObj.fenBefore,
+    fenAfter: currentRoom.fen
+  });
+
+  playMoveAudio(moveObj, inCheck);
+  if (inCheck) flashCheckBanner('checkBanner', 'mainBoardFrame');
+  syncRoomUI();
+  renderBoard2D(currentRoom.fen);
+  if (moveObj.captured) triggerCaptureBurst(`sq_${moveObj.to}`);
+  renderCapturedTrays();
+  renderMoveHistory();
+  updateClockBarsUI();
+  if (scene3DInit) rebuild3DPieces(currentRoom.fen);
+
+  if (!checkBotGameOver(moveObj.color)) {
+    await requestStockfishBotTurn();
+  }
+}
+
+socket.on('move_made', ({ variant, fen, move, inCheck, pockets, promotedSquares, checksGiven, activeClock, whiteTime, blackTime }) => {
   const prevFen = currentRoom ? currentRoom.fen : lastFenTracked;
-  const prevChess = new Chess(prevFen);
-  const pFrom = move ? prevChess.get(move.from) : null;
+  const pFrom = move ? { color: move.color, type: move.piece } : null;
 
   if (currentRoom) {
     currentRoom.fen = fen;
     currentRoom.activeClock = activeClock;
     if (typeof whiteTime === 'number') currentRoom.whiteTime = whiteTime;
     if (typeof blackTime === 'number') currentRoom.blackTime = blackTime;
+    if (!currentRoom.engine) {
+      currentRoom.engine = new ChessVariants.VariantChess(variant || currentRoom.variant || 'standard', { variant, fen, pockets, promotedSquares, checksGiven });
+    } else {
+      currentRoom.engine.loadState({ variant: variant || currentRoom.variant, fen, pockets, promotedSquares, checksGiven });
+    }
   }
   lastFenTracked = fen;
   if (move) {
-    lastMoveSquares = { from: move.from, to: move.to };
+    lastMoveSquares = move.drop ? { from: move.to, to: move.to } : { from: move.from, to: move.to };
+    lastMoveFx = { to: move.to, isDrop: Boolean(move.drop), wasCapture: Boolean(move.captured) };
     if (move.captured) {
       if (move.color === 'w') capturedByWhite.push({ color: 'b', type: move.captured });
       else capturedByBlack.push({ color: 'w', type: move.captured });
@@ -1625,6 +2094,7 @@ socket.on('move_made', ({ fen, move, inCheck, activeClock, whiteTime, blackTime 
       san: move.san,
       from: move.from,
       to: move.to,
+      drop: move.drop || null,
       color: move.color,
       inCheck,
       fenBefore: prevFen,
@@ -1632,25 +2102,34 @@ socket.on('move_made', ({ fen, move, inCheck, activeClock, whiteTime, blackTime 
     });
   }
 
-  animatePieceGlide(move?.from, move?.to, pFrom, async () => {
+  const finalizeRemoteMove = async () => {
     playMoveAudio(move, Boolean(inCheck));
-    if (inCheck) flashCheckBanner('checkBanner');
+    if (inCheck) flashCheckBanner('checkBanner', 'mainBoardFrame');
 
+    syncRoomUI();
     renderBoard2D(fen);
+    if (move?.captured) triggerCaptureBurst(`sq_${move.to}`);
     renderCapturedTrays();
     renderMoveHistory();
     updateClockBarsUI();
     if (scene3DInit) rebuild3DPieces(fen);
 
-    // Fetch live Stockfish evaluation
-    const { ok, data: evalRes } = await apiFetch('/api/stockfish/eval', {
-      method: 'POST',
-      body: { fen, depth: 10 }
-    });
-    if (ok && evalRes) {
-      updateEvalSidebar(fen, evalRes.centipawns || 0, evalRes.mate, evalRes.engine, evalRes.continuation);
+    if ((variant || 'standard') !== 'antichess') {
+      const { ok, data: evalRes } = await apiFetch('/api/stockfish/eval', {
+        method: 'POST',
+        body: { fen, depth: 10 }
+      });
+      if (ok && evalRes) {
+        updateEvalSidebar(fen, evalRes.centipawns || 0, evalRes.mate, evalRes.engine, evalRes.continuation);
+      }
     }
-  });
+  };
+
+  if (!move || move.drop) {
+    finalizeRemoteMove();
+  } else {
+    animatePieceGlide(move.from, move.to, pFrom, finalizeRemoteMove);
+  }
 });
 
 // ==================== BOARD CONTROLS, THEME, 3D & EVAL SIDEBAR ====================
@@ -1856,6 +2335,7 @@ function showGameOverModal(payload) {
       headline = 'BẠN ĐÃ THẮNG!';
       bannerClass = 'victory';
       playChessSound('victory');
+      triggerVictoryConfetti();
     } else {
       headline = 'BẠN ĐÃ THUA!';
       bannerClass = 'defeat';
@@ -1866,6 +2346,7 @@ function showGameOverModal(payload) {
       headline = 'BẠN ĐÃ THẮNG!';
       bannerClass = 'victory';
       playChessSound('victory');
+      triggerVictoryConfetti();
     } else {
       headline = 'BẠN ĐÃ THUA!';
       bannerClass = 'defeat';
@@ -1968,6 +2449,7 @@ document.querySelectorAll('[data-learn-tab]').forEach((btn) => {
 
 function renderLearnView() {
   const stage = document.getElementById('learnInteractiveStage');
+  const videoStage = document.getElementById('videoLessonStage');
   const guide = document.getElementById('pieceGuideGrid');
   const puzCtrl = document.getElementById('puzzleControlsRow');
   const lesCtrl = document.getElementById('lessonControlsRow');
@@ -1975,6 +2457,7 @@ function renderLearnView() {
 
   if (activeLearnTab === 'pieces') {
     stage.style.display = 'none';
+    if (videoStage) videoStage.style.display = 'none';
     guide.style.display = 'grid';
     document.getElementById('learnBoardTitle').textContent = 'Hệ thống quân cờ & Điểm giá trị';
     document.getElementById('learnBoardSubtitle').textContent = 'Tìm hiểu sức mạnh và cách di chuyển từng quân cờ';
@@ -1988,7 +2471,43 @@ function renderLearnView() {
     return;
   }
 
+  if (activeLearnTab === 'videos') {
+    stage.style.display = 'none';
+    guide.style.display = 'none';
+    if (videoStage) videoStage.style.display = 'flex';
+    const vids = ChessLearnData.VIDEO_LESSONS || [];
+    const v = vids[activeVideoLessonIndex % vids.length];
+    document.getElementById('learnBoardTitle').textContent = 'Học Cờ Vua qua Video';
+    document.getElementById('learnBoardSubtitle').textContent = `${v.category} · ${v.level} · Thời lượng ${v.duration}`;
+    document.getElementById('learnListHeading').textContent = 'Khoá học Video';
+    document.getElementById('learnVideoIframe').src = `https://www.youtube.com/embed/${v.youtubeId}?rel=0`;
+    document.getElementById('videoLessonTitle').textContent = v.title;
+    document.getElementById('videoLessonInstructor').textContent = `${v.instructor} · ${v.duration}`;
+    document.getElementById('videoLessonSummary').textContent = v.summary;
+
+    document.getElementById('btnVideoPracticeFen').onclick = () => {
+      switchMainView('play');
+      startStockfishBotMatch(v.practiceFen, v.variant || 'standard');
+      showToast('Đã nạp thế cờ từ bài giảng video vào bàn đấu!', 'success');
+    };
+    document.getElementById('btnOpenLiveVideoFromLearn').onclick = () => {
+      switchMainView('video');
+    };
+
+    listEl.innerHTML = vids.map((item, idx) => `
+      <button type="button" class="learn-card-btn ${idx === activeVideoLessonIndex ? 'active' : ''}" onclick="selectVideoLesson(${idx})">
+        <div style="display:flex;justify-content:space-between;gap:8px;">
+          <strong>${escapeHtml(item.title)}</strong>
+          <span class="muted-meta mono-num">${escapeHtml(item.duration)}</span>
+        </div>
+        <span class="muted-meta">${escapeHtml(item.category)} · ${escapeHtml(item.level)}</span>
+      </button>
+    `).join('');
+    return;
+  }
+
   stage.style.display = 'block';
+  if (videoStage) videoStage.style.display = 'none';
   guide.style.display = 'none';
 
   if (activeLearnTab === 'puzzles') {
@@ -2024,6 +2543,11 @@ function renderLearnView() {
     `).join('');
   }
 }
+
+window.selectVideoLesson = (idx) => {
+  activeVideoLessonIndex = idx;
+  renderLearnView();
+};
 
 function renderPieceGuide() {
   const grid = document.getElementById('pieceGuideGrid');
@@ -2125,6 +2649,7 @@ async function onPuzzleSquareClick(sqName) {
       fb.className = 'learn-feedback success';
       fb.textContent = `Chính xác! ${p.explanation}`;
       playChessSound('victory');
+      triggerVictoryConfetti();
       solvedPuzzleIds.add(p.id);
       updatePuzzleProgressLabel();
       apiFetch('/api/puzzles/solve', { method: 'POST', body: { puzzleId: p.id } });
@@ -2275,19 +2800,22 @@ async function loadLeaderboard() {
     box.innerHTML = '<p class="empty-state">Chưa có dữ liệu bảng xếp hạng.</p>';
     return;
   }
-  box.innerHTML = data.map((u, idx) => `
+  box.innerHTML = data.map((u, idx) => {
+    const flag = window.CountriesData ? CountriesData.getCountryFlag(u.nationality || 'VN') : '';
+    return `
     <div class="list-row">
       <div class="list-row-main">
         <span class="list-row-title">
           <span class="mono-num muted-meta">#${idx + 1}</span>
           <span class="piece-avatar-sm">${ChessPieces.getAvatarSvg(u.avatar)}</span>
-          <span class="clickable-name" onclick="openUserProfile('${escapeHtml(u.username)}')">${escapeHtml(u.username)}</span>
+          <span class="clickable-name" onclick="openUserProfile('${escapeHtml(u.username)}')">${flag} ${escapeHtml(u.username)}</span>
         </span>
         <span class="list-row-meta mono-num">${u.wins}T · ${u.draws}H · ${u.losses}B</span>
       </div>
       <strong class="mono-num">${u.elo}</strong>
     </div>
-  `).join('');
+  `;
+  }).join('');
 }
 
 document.getElementById('btnRefreshLeaderboard').onclick = loadLeaderboard;

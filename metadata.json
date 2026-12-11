@@ -1,4 +1,8 @@
 {
   "name": "chess98",
-  "description": "Multiplayer chess platform with live Stockfish API, SVG chess pieces, ELO rating, puzzles, tournaments, social friends/block system, and Apple/Google/Facebook sign-in."
+  "description": "Multiplayer chess platform with live Stockfish API, SVG chess pieces, ELO rating, variants (Chess960, Crazyhouse, Antichess, King of the Hill, Three-Check), 2-way video & camera duels, puzzles, tournaments, social system, and Apple/Google/Facebook sign-in.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ]
 }

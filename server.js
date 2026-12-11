@@ -8,6 +8,9 @@ const cookieParser = require('cookie-parser');
 const { Chess } = require('chess.js');
 const { dbGet, dbAll, dbRun } = require('./database');
 const { queryStockfishApi } = require('./server/stockfishApi');
+const { VariantChess, VARIANT_META } = require('./public/variantEngine');
+const { COUNTRIES } = require('./public/countries');
+const VALID_COUNTRY_CODES = new Set(COUNTRIES.map((c) => c.code));
 const {
   STATE_COOKIE_NAME,
   SESSION_COOKIE_NAME,
@@ -54,24 +57,34 @@ const STATE_COOKIE_BASE = {
   path: '/auth/callback'
 };
 
-const onlineUsers = new Map(); // userId -> { id, username, avatar, elo, wins, losses, draws, serverRegion, socketId }
+const onlineUsers = new Map(); // userId -> { id, username, avatar, nationality, elo, wins, losses, draws, serverRegion, socketId }
 const rooms = new Map();       // roomId -> room state
 const pendingChallenges = new Map(); // challengeId -> { id, fromUser, toUserId, cfg, createdAt }
+const videoRooms = new Map();  // videoRoomId -> { id, title, hostId, mode, participants: Map<socketId, info>, chat: [], puzzleState, duel: null }
 
 function sanitizeUser(u) {
   if (!u) return null;
+  const wins = Number(u.wins) || 0;
+  const losses = Number(u.losses) || 0;
+  const draws = Number(u.draws) || 0;
+  const totalGames = wins + losses + draws;
+  const winRate = totalGames > 0 ? Math.round((wins / totalGames) * 100) : 0;
   return {
     id: u.id,
     username: u.username,
     email: u.email || null,
     oauthProvider: u.oauth_provider || null,
+    hasPassword: Boolean(u.password_hash),
     dob: u.dob || '2000-01-01',
     gender: u.gender || 'other',
+    nationality: u.nationality || 'VN',
     avatar: u.avatar || 'knight',
     elo: Number(u.elo) || 1200,
-    wins: Number(u.wins) || 0,
-    losses: Number(u.losses) || 0,
-    draws: Number(u.draws) || 0,
+    wins,
+    losses,
+    draws,
+    totalGames,
+    winRate,
     created_at: u.created_at
   };
 }
@@ -256,7 +269,7 @@ app.get('/api/auth/me', async (req, res) => {
 });
 
 app.post('/api/register', async (req, res) => {
-  const { username, password, dob, gender, avatar, remember } = req.body || {};
+  const { username, password, dob, gender, nationality, avatar, remember } = req.body || {};
   const validGenders = ['male', 'female', 'non-binary', 'transgender', 'other'];
   const cleanUser = typeof username === 'string' ? username.trim() : '';
 
@@ -269,13 +282,15 @@ app.post('/api/register', async (req, res) => {
 
   const finalGender = validGenders.includes(gender) ? gender : 'other';
   const finalDob = dob || '2000-01-01';
+  const cleanNat = String(nationality || 'VN').toUpperCase();
+  const finalNat = VALID_COUNTRY_CODES.has(cleanNat) ? cleanNat : 'VN';
   const finalAvatar = avatar || 'knight';
 
   try {
     const hash = await bcrypt.hash(password, 10);
     const result = await dbRun(
-      `INSERT INTO users (username, password_hash, dob, gender, avatar, elo) VALUES (?, ?, ?, ?, ?, 1200)`,
-      [cleanUser, hash, finalDob, finalGender, finalAvatar]
+      `INSERT INTO users (username, password_hash, dob, gender, nationality, avatar, elo) VALUES (?, ?, ?, ?, ?, ?, 1200)`,
+      [cleanUser, hash, finalDob, finalGender, finalNat, finalAvatar]
     );
     const created = await dbGet(`SELECT * FROM users WHERE id = ?`, [result.lastID]);
     await createSessionForUser(res, created.id, Boolean(remember));
@@ -319,6 +334,57 @@ app.post('/api/auth/logout', requireSafeOrigin, async (req, res) => {
   }
   res.clearCookie(SESSION_COOKIE_NAME, BASE_COOKIE_OPTIONS);
   res.json({ ok: true });
+});
+
+// Delete own account after strict password verification
+app.post('/api/auth/delete-account', requireAuth, requireSafeOrigin, async (req, res) => {
+  const { password } = req.body || {};
+  try {
+    const fullUser = await dbGet(`SELECT * FROM users WHERE id = ?`, [req.user.id]);
+    if (!fullUser) {
+      return res.status(404).json({ error: 'Tài khoản không tồn tại.' });
+    }
+
+    if (fullUser.password_hash) {
+      if (!password || typeof password !== 'string') {
+        return res.status(400).json({ error: 'Vui lòng nhập mật khẩu để xác nhận xoá tài khoản.' });
+      }
+      const valid = await bcrypt.compare(password, fullUser.password_hash);
+      if (!valid) {
+        return res.status(401).json({ error: 'Mật khẩu không chính xác! Không thể xoá tài khoản.' });
+      }
+    } else {
+      // OAuth-only account without password: require exact username confirmation in the password field
+      if (!password || String(password).trim() !== fullUser.username) {
+        return res.status(400).json({
+          error: `Tài khoản đăng nhập qua ${fullUser.oauth_provider || 'OAuth'} không dùng mật khẩu. Hãy nhập chính xác tên tài khoản "${fullUser.username}" để xác nhận xoá.`
+        });
+      }
+    }
+
+    const uid = fullUser.id;
+    // Remove dependent rows cleanly using parameterized queries
+    await dbRun(`DELETE FROM sessions WHERE user_id = ?`, [uid]);
+    await dbRun(`DELETE FROM relationships WHERE user_id = ? OR target_id = ?`, [uid, uid]);
+    await dbRun(`DELETE FROM puzzle_progress WHERE user_id = ?`, [uid]);
+    await dbRun(`DELETE FROM tournament_participants WHERE user_id = ?`, [uid]);
+    await dbRun(`DELETE FROM tournament_matches WHERE white_id = ? OR black_id = ?`, [uid, uid]);
+    await dbRun(`DELETE FROM match_history WHERE white_id = ? OR black_id = ?`, [uid, uid]);
+    await dbRun(`DELETE FROM users WHERE id = ?`, [uid]);
+
+    // Disconnect active socket if present
+    const active = onlineUsers.get(uid);
+    if (active) {
+      onlineUsers.delete(uid);
+      io.emit('online_users_update', Array.from(onlineUsers.values()));
+    }
+
+    res.clearCookie(SESSION_COOKIE_NAME, BASE_COOKIE_OPTIONS);
+    res.json({ deleted: true });
+  } catch (err) {
+    console.error('Delete account error:', err);
+    res.status(500).json({ error: 'Lỗi máy chủ khi xoá tài khoản.' });
+  }
 });
 
 // ==================== OAUTH 2.0 (GOOGLE, FACEBOOK, APPLE) ====================
@@ -538,7 +604,7 @@ app.post(['/auth/callback/apple', '/auth/callback/apple/'], handleAppleCallback)
 app.get('/api/leaderboard', async (_req, res) => {
   try {
     const rows = await dbAll(
-      `SELECT id, username, avatar, elo, wins, losses, draws
+      `SELECT id, username, avatar, nationality, elo, wins, losses, draws
        FROM users
        ORDER BY elo DESC, wins DESC
        LIMIT 30`
@@ -554,7 +620,7 @@ app.get('/api/users/search', requireAuth, async (req, res) => {
   if (!q) return res.json([]);
   try {
     const rows = await dbAll(
-      `SELECT u.id, u.username, u.avatar, u.elo, u.wins, u.losses, u.draws
+      `SELECT u.id, u.username, u.avatar, u.nationality, u.elo, u.wins, u.losses, u.draws
        FROM users u
        WHERE u.username LIKE ? AND u.id != ?
          AND NOT EXISTS (
@@ -571,11 +637,13 @@ app.get('/api/users/search', requireAuth, async (req, res) => {
   }
 });
 
+// Full user profile (all non-password information)
 app.get('/api/users/:username', async (req, res) => {
   const username = String(req.params.username || '').trim();
   try {
     const user = await dbGet(
-      `SELECT id, username, dob, gender, avatar, elo, wins, losses, draws, oauth_provider, created_at
+      `SELECT id, username, email, dob, gender, nationality, avatar, elo, wins, losses, draws, oauth_provider, created_at,
+              CASE WHEN password_hash IS NOT NULL THEN 1 ELSE 0 END AS has_pw
        FROM users WHERE username = ?`,
       [username]
     );
@@ -588,17 +656,63 @@ app.get('/api/users/:username', async (req, res) => {
        JOIN users ub ON ub.id = m.black_id
        WHERE m.white_id = ? OR m.black_id = ?
        ORDER BY m.created_at DESC
-       LIMIT 10`,
+       LIMIT 12`,
       [user.id, user.id]
     );
 
+    const puzzlesRow = await dbGet(`SELECT COUNT(*) AS cnt FROM puzzle_progress WHERE user_id = ?`, [user.id]);
+    const trnRow = await dbGet(`SELECT COUNT(*) AS cnt FROM tournament_participants WHERE user_id = ?`, [user.id]);
+    const friendsRow = await dbGet(
+      `SELECT COUNT(*) AS cnt FROM relationships WHERE (user_id = ? OR target_id = ?) AND status = 'accepted'`,
+      [user.id, user.id]
+    );
+
+    const onlineMeta = onlineUsers.get(user.id);
+    const sanitized = sanitizeUser({ ...user, password_hash: user.has_pw ? 'set' : null });
+
     res.json({
-      ...sanitizeUser(user),
-      online: onlineUsers.has(user.id),
+      ...sanitized,
+      online: Boolean(onlineMeta),
+      serverRegion: onlineMeta?.serverRegion || 'Offline',
+      puzzlesSolvedCount: puzzlesRow?.cnt || 0,
+      tournamentsJoined: trnRow?.cnt || 0,
+      friendsCount: friendsRow?.cnt || 0,
       history
     });
   } catch {
     res.status(500).json({ error: 'Lỗi tải hồ sơ.' });
+  }
+});
+
+app.post('/api/profile/update', requireAuth, requireSafeOrigin, async (req, res) => {
+  const { dob, gender, nationality, email, avatar } = req.body || {};
+  const validGenders = ['male', 'female', 'non-binary', 'transgender', 'other'];
+  const allowedAvatars = ['king', 'queen', 'rook', 'bishop', 'knight', 'pawn'];
+
+  try {
+    const current = await dbGet(`SELECT * FROM users WHERE id = ?`, [req.user.id]);
+    if (!current) return res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
+
+    const nextDob = typeof dob === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dob) ? dob : current.dob;
+    const nextGender = validGenders.includes(gender) ? gender : current.gender;
+    const cleanNat = String(nationality || current.nationality || 'VN').toUpperCase();
+    const nextNat = VALID_COUNTRY_CODES.has(cleanNat) ? cleanNat : (current.nationality || 'VN');
+    const nextAvatar = allowedAvatars.includes(avatar) ? avatar : current.avatar;
+    const nextEmail = typeof email === 'string' ? (email.trim().slice(0, 120) || null) : current.email;
+
+    await dbRun(
+      `UPDATE users SET dob = ?, gender = ?, nationality = ?, email = ?, avatar = ? WHERE id = ?`,
+      [nextDob, nextGender, nextNat, nextEmail, nextAvatar, req.user.id]
+    );
+
+    const updated = sanitizeUser(await dbGet(`SELECT * FROM users WHERE id = ?`, [req.user.id]));
+    if (onlineUsers.has(req.user.id)) {
+      Object.assign(onlineUsers.get(req.user.id), updated);
+      io.emit('online_users_update', Array.from(onlineUsers.values()));
+    }
+    res.json({ success: true, user: updated });
+  } catch {
+    res.status(500).json({ error: 'Không thể cập nhật thông tin hồ sơ.' });
   }
 });
 
@@ -838,18 +952,21 @@ async function broadcastTournaments() {
   }
 }
 
-function createRoomInstance({ whiteUser, blackUser, serverRegion, clockMode, baseSeconds, incrementSeconds, delaySeconds, rated, tournamentId, tournamentMatchId }) {
+function createRoomInstance({ whiteUser, blackUser, serverRegion, variant, clockMode, baseSeconds, incrementSeconds, delaySeconds, rated, tournamentId, tournamentMatchId }) {
   const roomId = (tournamentId ? 'T' : 'R') + Math.floor(1000 + Math.random() * 9000);
   const clampedBase = Math.max(10, Math.min(86400, Number(baseSeconds) || 600));
   const clampedInc = Math.max(0, Math.min(600, Number(incrementSeconds) || 0));
   const clampedDelay = Math.max(0, Math.min(60, Number(delaySeconds) || 0));
+  const cleanVariant = VARIANT_META[variant] ? variant : 'standard';
+  const engine = new VariantChess(cleanVariant);
 
   const room = {
     id: roomId,
     serverRegion: serverRegion || 'ASIA-VN',
+    variant: cleanVariant,
     white: whiteUser,
     black: blackUser || null,
-    chess: new Chess(),
+    engine,
     clockMode: clockMode || 'auto',
     rated: rated !== false,
     baseSeconds: clampedBase,
@@ -1239,13 +1356,14 @@ async function endGameAndCalculateElo(roomId, winnerColor, reason) {
 
   await dbRun(
     `INSERT INTO match_history
-      (white_id, black_id, winner_color, reason, rated, white_elo_before, white_elo_after, black_elo_before, black_elo_after, tournament_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [dbW.id, dbB.id, winnerColor, reason, isRated ? 1 : 0, dbW.elo, newEloW, dbB.elo, newEloB, room.tournamentId || null]
+      (white_id, black_id, winner_color, reason, variant, rated, white_elo_before, white_elo_after, black_elo_before, black_elo_after, tournament_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [dbW.id, dbB.id, winnerColor, reason, room.variant || 'standard', isRated ? 1 : 0, dbW.elo, newEloW, dbB.elo, newEloB, room.tournamentId || null]
   ).catch(() => {});
 
   const payload = {
     roomId,
+    variant: room.variant || 'standard',
     winnerColor,
     reason,
     rated: isRated,
@@ -1295,6 +1413,7 @@ function getPublicRooms() {
       list.push({
         id: r.id,
         serverRegion: r.serverRegion,
+        variant: r.variant || 'standard',
         white: r.white ? `${r.white.username} (${r.white.elo})` : 'Đang chờ...',
         black: r.black ? `${r.black.username} (${r.black.elo})` : 'Đang chờ...',
         whiteId: r.white?.id || null,
@@ -1313,14 +1432,21 @@ function getPublicRooms() {
 }
 
 function serializeRoom(room) {
+  const vState = room.engine.serializeState();
   return {
     id: room.id,
     serverRegion: room.serverRegion,
+    variant: vState.variant,
+    chess960Id: vState.chess960Id,
+    pockets: vState.pockets,
+    promotedSquares: vState.promotedSquares,
+    checksGiven: vState.checksGiven,
+    mustCapture: vState.mustCapture,
     white: room.white,
     black: room.black,
-    fen: room.chess.fen(),
-    turn: room.chess.turn(),
-    inCheck: room.chess.inCheck(),
+    fen: vState.fen,
+    turn: vState.turn,
+    inCheck: vState.inCheck,
     clockMode: room.clockMode,
     rated: room.rated !== false,
     baseSeconds: room.baseSeconds,
@@ -1332,6 +1458,121 @@ function serializeRoom(room) {
     tournamentId: room.tournamentId || null,
     movesHistory: room.movesHistory || []
   };
+}
+
+function getPublicVideoRooms() {
+  const list = [];
+  videoRooms.forEach((vr) => {
+    list.push({
+      id: vr.id,
+      title: vr.title,
+      hostName: vr.hostName,
+      mode: vr.mode,
+      variant: vr.variant || 'standard',
+      participantCount: vr.participants.size,
+      participants: Array.from(vr.participants.values()).map((p) => ({
+        username: p.username,
+        avatar: p.avatar,
+        nationality: p.nationality
+      }))
+    });
+  });
+  return list;
+}
+
+function serializeVideoRoom(vr) {
+  return {
+    id: vr.id,
+    title: vr.title,
+    hostId: vr.hostId,
+    hostName: vr.hostName,
+    mode: vr.mode,
+    variant: vr.variant || 'standard',
+    participants: Array.from(vr.participants.values()),
+    chat: vr.chat.slice(-80),
+    puzzleState: vr.puzzleState,
+    duel: vr.duel ? {
+      active: !vr.duel.ended,
+      ended: vr.duel.ended,
+      white: vr.duel.white,
+      black: vr.duel.black,
+      baseSeconds: vr.duel.baseSeconds,
+      incrementSeconds: vr.duel.incrementSeconds,
+      whiteTime: vr.duel.whiteTime,
+      blackTime: vr.duel.blackTime,
+      movesHistory: vr.duel.movesHistory,
+      ...vr.duel.engine.serializeState()
+    } : null
+  };
+}
+
+function startVideoDuelClock(vr) {
+  if (!vr.duel) return;
+  if (vr.duel.interval) clearInterval(vr.duel.interval);
+  vr.duel.interval = setInterval(() => {
+    if (!vr.duel || vr.duel.ended) {
+      if (vr.duel?.interval) clearInterval(vr.duel.interval);
+      return;
+    }
+    const turn = vr.duel.engine.turn();
+    if (turn === 'w') {
+      vr.duel.whiteTime--;
+      if (vr.duel.whiteTime <= 0) {
+        finishVideoDuel(vr, 'b', 'Hết giờ đấu camera (Timeout)');
+        return;
+      }
+    } else {
+      vr.duel.blackTime--;
+      if (vr.duel.blackTime <= 0) {
+        finishVideoDuel(vr, 'w', 'Hết giờ đấu camera (Timeout)');
+        return;
+      }
+    }
+    io.to(`video_${vr.id}`).emit('video_duel_clock', {
+      videoRoomId: vr.id,
+      whiteTime: vr.duel.whiteTime,
+      blackTime: vr.duel.blackTime,
+      turn
+    });
+  }, 1000);
+}
+
+function finishVideoDuel(vr, winnerColor, reason) {
+  if (!vr.duel || vr.duel.ended) return;
+  vr.duel.ended = true;
+  if (vr.duel.interval) {
+    clearInterval(vr.duel.interval);
+    vr.duel.interval = null;
+  }
+  const w = vr.duel.white;
+  const b = vr.duel.black;
+  const payload = {
+    roomId: vr.id,
+    videoRoomId: vr.id,
+    variant: vr.duel.engine.variant,
+    winnerColor,
+    reason,
+    rated: false,
+    movesHistory: vr.duel.movesHistory || [],
+    white: {
+      id: w.id,
+      username: w.username,
+      oldElo: w.elo || 1200,
+      newElo: w.elo || 1200,
+      diff: 0,
+      result: winnerColor === 'w' ? 'win' : winnerColor === 'b' ? 'loss' : 'draw'
+    },
+    black: {
+      id: b.id,
+      username: b.username,
+      oldElo: b.elo || 1200,
+      newElo: b.elo || 1200,
+      diff: 0,
+      result: winnerColor === 'b' ? 'win' : winnerColor === 'w' ? 'loss' : 'draw'
+    }
+  };
+  io.to(`video_${vr.id}`).emit('video_duel_gameover', payload);
+  io.to(`video_${vr.id}`).emit('video_room_state', serializeVideoRoom(vr));
 }
 
 // ==================== SOCKET.IO REALTIME ENGINE ====================
@@ -1371,6 +1612,7 @@ io.on('connection', (socket) => {
     socket.join(`server_${region}`);
     io.emit('online_users_update', Array.from(onlineUsers.values()));
     socket.emit('rooms_update', getPublicRooms());
+    socket.emit('video_rooms_update', getPublicVideoRooms());
   });
 
   socket.on('switch_server', ({ serverRegion }) => {
@@ -1393,6 +1635,7 @@ io.on('connection', (socket) => {
       whiteUser: freshUser,
       blackUser: null,
       serverRegion: cfg?.serverRegion || 'ASIA-VN',
+      variant: cfg?.variant || 'standard',
       clockMode: cfg?.clockMode || 'auto',
       baseSeconds: cfg?.baseSeconds || 600,
       incrementSeconds: cfg?.incrementSeconds || 5,
@@ -1512,18 +1755,17 @@ io.on('connection', (socket) => {
     io.emit('rooms_update', getPublicRooms());
   });
 
-  socket.on('make_move', ({ roomId, from, to, promotion }) => {
+  socket.on('make_move', ({ roomId, from, to, promotion, drop }) => {
     const room = rooms.get(roomId);
     if (!room || room.ended || !room.white || !room.black) return;
 
-    const turn = room.chess.turn();
+    const turn = room.engine.turn();
     if ((turn === 'w' && socket.userId !== room.white.id) || (turn === 'b' && socket.userId !== room.black.id)) {
       return;
     }
 
     try {
-      const fenBefore = room.chess.fen();
-      const move = room.chess.move({ from, to, promotion: promotion || 'q' });
+      const move = room.engine.move({ from, to, promotion: promotion || 'q', drop });
       if (!move) return;
 
       if (turn === 'w') {
@@ -1533,50 +1775,48 @@ io.on('connection', (socket) => {
       }
 
       if (room.clockMode === 'auto') {
-        room.activeClock = room.chess.turn();
+        room.activeClock = room.engine.turn();
         if (room.activeClock === 'w') room.whiteDelayLeft = room.delaySeconds;
         else room.blackDelayLeft = room.delaySeconds;
       }
 
       room.drawOfferBy = null;
-      const inCheck = room.chess.inCheck();
-      const isCheckmate = room.chess.isCheckmate();
+      const vState = room.engine.serializeState();
+      const overStatus = room.engine.getGameOverStatus(turn);
 
       room.movesHistory.push({
         san: move.san,
         from: move.from,
         to: move.to,
+        drop: move.drop || null,
         color: move.color,
         piece: move.piece,
         captured: move.captured || null,
         flags: move.flags,
-        inCheck,
-        fenBefore,
-        fenAfter: room.chess.fen()
+        inCheck: vState.inCheck,
+        fenBefore: move.fenBefore,
+        fenAfter: vState.fen
       });
 
       io.to(roomId).emit('move_made', {
         roomId,
-        fen: room.chess.fen(),
+        variant: vState.variant,
+        fen: vState.fen,
         move,
-        turn: room.chess.turn(),
-        inCheck,
-        isCheckmate,
+        turn: vState.turn,
+        inCheck: vState.inCheck,
+        pockets: vState.pockets,
+        promotedSquares: vState.promotedSquares,
+        checksGiven: vState.checksGiven,
+        mustCapture: vState.mustCapture,
+        isCheckmate: overStatus.over && overStatus.winnerColor !== 'draw',
         activeClock: room.activeClock,
         whiteTime: room.whiteTime,
         blackTime: room.blackTime
       });
 
-      if (isCheckmate) {
-        endGameAndCalculateElo(roomId, turn, 'Chiếu hết (Checkmate)');
-      } else if (room.chess.isStalemate()) {
-        endGameAndCalculateElo(roomId, 'draw', 'Hết nước đi (Stalemate)');
-      } else if (room.chess.isThreefoldRepetition()) {
-        endGameAndCalculateElo(roomId, 'draw', 'Hoà do lặp lại 3 lần');
-      } else if (room.chess.isInsufficientMaterial()) {
-        endGameAndCalculateElo(roomId, 'draw', 'Hoà do thiếu lực lượng chiếu hết');
-      } else if (room.chess.isDraw()) {
-        endGameAndCalculateElo(roomId, 'draw', 'Hoà cờ (Draw)');
+      if (overStatus.over) {
+        endGameAndCalculateElo(roomId, overStatus.winnerColor, overStatus.reason);
       }
     } catch {
       // Ignore illegal moves
@@ -1639,7 +1879,309 @@ io.on('connection', (socket) => {
     }
   });
 
+  // ==================== 2-WAY VIDEO CALL, SCREEN SHARE, MEETING CHAT, PUZZLES & LIVE CAMERA DUEL ====================
+
+  function removeSocketFromVideoRooms(sock) {
+    videoRooms.forEach((vr, vrId) => {
+      if (vr.participants.has(sock.id)) {
+        const leaving = vr.participants.get(sock.id);
+        vr.participants.delete(sock.id);
+        sock.leave(`video_${vrId}`);
+        io.to(`video_${vrId}`).emit('video_peer_left', {
+          videoRoomId: vrId,
+          socketId: sock.id,
+          username: leaving?.username
+        });
+        if (vr.participants.size === 0) {
+          if (vr.duel?.interval) clearInterval(vr.duel.interval);
+          videoRooms.delete(vrId);
+        } else {
+          io.to(`video_${vrId}`).emit('video_room_state', serializeVideoRoom(vr));
+        }
+        io.emit('video_rooms_update', getPublicVideoRooms());
+      }
+    });
+  }
+
+  socket.on('video_room_create', async ({ title, mode, variant }) => {
+    if (!socket.userId) return;
+    removeSocketFromVideoRooms(socket);
+    const user = sanitizeUser(await dbGet(`SELECT * FROM users WHERE id = ?`, [socket.userId]));
+    if (!user) return;
+
+    const vrId = 'VID-' + Math.floor(1000 + Math.random() * 9000);
+    const cleanTitle = String(title || `Phòng Video của ${user.username}`).trim().slice(0, 60);
+    const cleanVariant = VARIANT_META[variant] ? variant : 'standard';
+
+    const vr = {
+      id: vrId,
+      title: cleanTitle,
+      hostId: user.id,
+      hostName: user.username,
+      mode: mode === 'duel' ? 'duel' : 'study',
+      variant: cleanVariant,
+      participants: new Map(),
+      chat: [],
+      puzzleState: {
+        puzzleIndex: 0,
+        stepIndex: 0,
+        fen: null,
+        solved: false,
+        feedback: 'Chọn một bài tập cờ để cùng giải trên màn hình gọi video.'
+      },
+      duel: null
+    };
+
+    vr.participants.set(socket.id, {
+      socketId: socket.id,
+      id: user.id,
+      username: user.username,
+      avatar: user.avatar,
+      nationality: user.nationality,
+      elo: user.elo,
+      camOn: true,
+      micOn: true,
+      screenSharing: false
+    });
+
+    videoRooms.set(vrId, vr);
+    socket.join(`video_${vrId}`);
+    socket.emit('video_room_joined', serializeVideoRoom(vr));
+    io.emit('video_rooms_update', getPublicVideoRooms());
+  });
+
+  socket.on('video_room_join', async ({ videoRoomId }) => {
+    if (!socket.userId || !videoRoomId) return;
+    const cleanId = String(videoRoomId).trim().toUpperCase();
+    const vr = videoRooms.get(cleanId);
+    if (!vr) return socket.emit('error_msg', 'Không tìm thấy phòng Video này!');
+    if (vr.participants.size >= 4 && !vr.participants.has(socket.id)) {
+      return socket.emit('error_msg', 'Phòng Video đã đủ 4 người tham gia.');
+    }
+
+    const user = sanitizeUser(await dbGet(`SELECT * FROM users WHERE id = ?`, [socket.userId]));
+    if (!user) return;
+
+    // Enforce block rules against everyone in the video room
+    for (const p of vr.participants.values()) {
+      if (p.id !== user.id) {
+        const blocked = await dbGet(
+          `SELECT 1 FROM relationships WHERE ((user_id = ? AND target_id = ?) OR (user_id = ? AND target_id = ?)) AND status = 'blocked'`,
+          [user.id, p.id, p.id, user.id]
+        );
+        if (blocked) {
+          return socket.emit('error_msg', 'Không thể tham gia phòng Video do trạng thái chặn.');
+        }
+      }
+    }
+
+    removeSocketFromVideoRooms(socket);
+
+    const participantInfo = {
+      socketId: socket.id,
+      id: user.id,
+      username: user.username,
+      avatar: user.avatar,
+      nationality: user.nationality,
+      elo: user.elo,
+      camOn: true,
+      micOn: true,
+      screenSharing: false
+    };
+
+    vr.participants.set(socket.id, participantInfo);
+    socket.join(`video_${cleanId}`);
+
+    // Send full room state to joiner, and notify existing peers to initiate WebRTC connection
+    socket.emit('video_room_joined', serializeVideoRoom(vr));
+    socket.to(`video_${cleanId}`).emit('video_peer_joined', {
+      videoRoomId: cleanId,
+      peer: participantInfo
+    });
+    io.to(`video_${cleanId}`).emit('video_room_state', serializeVideoRoom(vr));
+    io.emit('video_rooms_update', getPublicVideoRooms());
+  });
+
+  socket.on('video_room_leave', () => {
+    removeSocketFromVideoRooms(socket);
+  });
+
+  socket.on('video_invite_friend', ({ targetId, videoRoomId }) => {
+    if (!socket.authUser || !targetId || !videoRoomId) return;
+    const vr = videoRooms.get(String(videoRoomId).trim().toUpperCase());
+    if (!vr || !vr.participants.has(socket.id)) return;
+    const targetOnline = onlineUsers.get(Number(targetId));
+    if (!targetOnline) return socket.emit('error_msg', 'Bạn bè hiện không trực tuyến.');
+    io.to(targetOnline.socketId).emit('video_invite_received', {
+      videoRoomId: vr.id,
+      title: vr.title,
+      fromUsername: socket.authUser.username,
+      mode: vr.mode
+    });
+    socket.emit('toast_msg', `Đã mời ${targetOnline.username} vào phòng Video ${vr.id}!`);
+  });
+
+  socket.on('webrtc_offer', ({ videoRoomId, targetSocketId, offer }) => {
+    const vr = videoRooms.get(videoRoomId);
+    if (!vr || !vr.participants.has(socket.id) || !vr.participants.has(targetSocketId)) return;
+    io.to(targetSocketId).emit('webrtc_offer', {
+      videoRoomId,
+      fromSocketId: socket.id,
+      fromPeer: vr.participants.get(socket.id),
+      offer
+    });
+  });
+
+  socket.on('webrtc_answer', ({ videoRoomId, targetSocketId, answer }) => {
+    const vr = videoRooms.get(videoRoomId);
+    if (!vr || !vr.participants.has(socket.id) || !vr.participants.has(targetSocketId)) return;
+    io.to(targetSocketId).emit('webrtc_answer', {
+      videoRoomId,
+      fromSocketId: socket.id,
+      answer
+    });
+  });
+
+  socket.on('webrtc_ice_candidate', ({ videoRoomId, targetSocketId, candidate }) => {
+    const vr = videoRooms.get(videoRoomId);
+    if (!vr || !vr.participants.has(socket.id) || !vr.participants.has(targetSocketId)) return;
+    io.to(targetSocketId).emit('webrtc_ice_candidate', {
+      videoRoomId,
+      fromSocketId: socket.id,
+      candidate
+    });
+  });
+
+  socket.on('video_media_state', ({ videoRoomId, camOn, micOn, screenSharing }) => {
+    const vr = videoRooms.get(videoRoomId);
+    if (!vr || !vr.participants.has(socket.id)) return;
+    const p = vr.participants.get(socket.id);
+    if (typeof camOn === 'boolean') p.camOn = camOn;
+    if (typeof micOn === 'boolean') p.micOn = micOn;
+    if (typeof screenSharing === 'boolean') p.screenSharing = screenSharing;
+    io.to(`video_${videoRoomId}`).emit('video_room_state', serializeVideoRoom(vr));
+  });
+
+  socket.on('video_chat_send', ({ videoRoomId, text }) => {
+    const vr = videoRooms.get(videoRoomId);
+    if (!vr || !vr.participants.has(socket.id) || !text || typeof text !== 'string' || !text.trim()) return;
+    const p = vr.participants.get(socket.id);
+    const msg = {
+      id: crypto.randomBytes(4).toString('hex'),
+      senderId: p.id,
+      senderName: p.username,
+      senderAvatar: p.avatar,
+      text: text.trim().slice(0, 300),
+      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    };
+    vr.chat.push(msg);
+    if (vr.chat.length > 100) vr.chat.shift();
+    io.to(`video_${videoRoomId}`).emit('video_chat_message', { videoRoomId, message: msg });
+  });
+
+  socket.on('video_puzzle_sync', ({ videoRoomId, puzzleIndex, stepIndex, fen, solved, lastMove, feedback }) => {
+    const vr = videoRooms.get(videoRoomId);
+    if (!vr || !vr.participants.has(socket.id)) return;
+    vr.puzzleState = {
+      puzzleIndex: Number(puzzleIndex) || 0,
+      stepIndex: Number(stepIndex) || 0,
+      fen: typeof fen === 'string' ? fen : null,
+      solved: Boolean(solved),
+      lastMove: lastMove || null,
+      feedback: typeof feedback === 'string' ? feedback.slice(0, 240) : '',
+      updatedBy: vr.participants.get(socket.id)?.username || ''
+    };
+    io.to(`video_${videoRoomId}`).emit('video_puzzle_updated', {
+      videoRoomId,
+      puzzleState: vr.puzzleState
+    });
+  });
+
+  socket.on('video_duel_start', ({ videoRoomId, variant, baseSeconds, incrementSeconds }) => {
+    const vr = videoRooms.get(videoRoomId);
+    if (!vr || !vr.participants.has(socket.id)) return;
+    const list = Array.from(vr.participants.values());
+    if (list.length < 2) {
+      return socket.emit('error_msg', 'Cần ít nhất 2 người trong cuộc gọi Video để bắt đầu đấu trực tiếp trên camera!');
+    }
+
+    if (vr.duel?.interval) clearInterval(vr.duel.interval);
+    const cleanVariant = VARIANT_META[variant] ? variant : (vr.variant || 'standard');
+    const cleanBase = Math.max(30, Math.min(3600, Number(baseSeconds) || 300));
+    const cleanInc = Math.max(0, Math.min(60, Number(incrementSeconds) || 3));
+
+    vr.variant = cleanVariant;
+    vr.mode = 'duel';
+    vr.duel = {
+      white: list[0],
+      black: list[1],
+      engine: new VariantChess(cleanVariant),
+      baseSeconds: cleanBase,
+      incrementSeconds: cleanInc,
+      whiteTime: cleanBase,
+      blackTime: cleanBase,
+      movesHistory: [],
+      ended: false,
+      interval: null
+    };
+
+    startVideoDuelClock(vr);
+    io.to(`video_${videoRoomId}`).emit('video_room_state', serializeVideoRoom(vr));
+    io.to(`video_${videoRoomId}`).emit('toast_msg', `Bắt đầu đấu trực tiếp Camera (${VARIANT_META[cleanVariant].short}): ${list[0].username} vs ${list[1].username}!`);
+  });
+
+  socket.on('video_duel_move', ({ videoRoomId, from, to, promotion, drop }) => {
+    const vr = videoRooms.get(videoRoomId);
+    if (!vr || !vr.duel || vr.duel.ended) return;
+    const turn = vr.duel.engine.turn();
+    if ((turn === 'w' && socket.userId !== vr.duel.white.id) || (turn === 'b' && socket.userId !== vr.duel.black.id)) {
+      return;
+    }
+
+    const move = vr.duel.engine.move({ from, to, promotion: promotion || 'q', drop });
+    if (!move) return;
+
+    if (turn === 'w') vr.duel.whiteTime = Math.min(3600, vr.duel.whiteTime + vr.duel.incrementSeconds);
+    else vr.duel.blackTime = Math.min(3600, vr.duel.blackTime + vr.duel.incrementSeconds);
+
+    const vState = vr.duel.engine.serializeState();
+    vr.duel.movesHistory.push({
+      san: move.san,
+      from: move.from,
+      to: move.to,
+      drop: move.drop || null,
+      color: move.color,
+      piece: move.piece,
+      captured: move.captured || null,
+      inCheck: vState.inCheck,
+      fenAfter: vState.fen
+    });
+
+    io.to(`video_${videoRoomId}`).emit('video_duel_moved', {
+      videoRoomId,
+      move,
+      whiteTime: vr.duel.whiteTime,
+      blackTime: vr.duel.blackTime,
+      movesHistory: vr.duel.movesHistory,
+      ...vState
+    });
+
+    const over = vr.duel.engine.getGameOverStatus(turn);
+    if (over.over) {
+      finishVideoDuel(vr, over.winnerColor, over.reason);
+    }
+  });
+
+  socket.on('video_duel_resign', ({ videoRoomId }) => {
+    const vr = videoRooms.get(videoRoomId);
+    if (!vr || !vr.duel || vr.duel.ended) return;
+    if (socket.userId !== vr.duel.white.id && socket.userId !== vr.duel.black.id) return;
+    const winner = socket.userId === vr.duel.white.id ? 'b' : 'w';
+    finishVideoDuel(vr, winner, 'Đầu hàng trong trận đấu camera');
+  });
+
   socket.on('disconnect', () => {
+    removeSocketFromVideoRooms(socket);
     if (socket.userId) {
       const current = onlineUsers.get(socket.userId);
       if (current && current.socketId === socket.id) {
