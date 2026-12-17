@@ -2093,6 +2093,379 @@ h1, h2, h3, p {
   }
 }
 
+/* ==================== GUEST PLAY, ELO SLIDER, 3D CONTROLS, ADSENSE & VARIANT FX ==================== */
+
+.auth-header-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.guest-play-btn {
+  margin-top: 10px;
+  font-weight: 600;
+}
+
+.elo-slider-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.elo-slider-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.elo-slider-value {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent-sky);
+}
+
+.elo-range-slider {
+  width: 100%;
+  accent-color: var(--accent-primary);
+  cursor: pointer;
+  height: 6px;
+}
+
+.elo-slider-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.controls-3d-bar {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+}
+
+.capture-tray-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+}
+
+.mat-diff {
+  color: var(--accent-win);
+  font-size: 11.5px;
+  margin-left: 4px;
+}
+
+.adsense-slot-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-input);
+  border: 1px dashed var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.adsense-slot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+}
+
+.muted-link {
+  color: var(--accent-sky);
+  text-decoration: none;
+  font-size: 11px;
+}
+
+.muted-link:hover {
+  text-decoration: underline;
+}
+
+.adsense-unit-mount {
+  min-height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-size: 11.5px;
+}
+
+/* Duck Chess placement squares & Duck piece bounce */
+.sq.duck-target::after {
+  content: '';
+  position: absolute;
+  width: 34%;
+  height: 34%;
+  border-radius: 50%;
+  background: rgba(250, 204, 21, 0.72);
+  box-shadow: 0 0 8px rgba(250, 204, 21, 0.75);
+  pointer-events: none;
+}
+
+.sq.duck-occupied {
+  box-shadow: inset 0 0 0 3px rgba(250, 204, 21, 0.85);
+}
+
+.duck-piece-svg {
+  animation: dropBounceIn 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Atomic Chess explosion flash ring */
+@keyframes atomicBlast {
+  0% {
+    transform: scale(0.35);
+    opacity: 0.98;
+    box-shadow: 0 0 0 0 rgba(249, 115, 22, 0.9), inset 0 0 18px rgba(250, 204, 21, 0.95);
+  }
+  70% {
+    transform: scale(1.38);
+    opacity: 0.7;
+    box-shadow: 0 0 24px 8px rgba(239, 68, 68, 0.65), inset 0 0 8px rgba(251, 146, 60, 0.6);
+  }
+  100% {
+    transform: scale(1.75);
+    opacity: 0;
+  }
+}
+
+.atomic-blast-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(254, 240, 138, 0.95) 0%, rgba(249, 115, 22, 0.75) 55%, rgba(239, 68, 68, 0) 100%);
+  pointer-events: none;
+  z-index: 25;
+  animation: atomicBlast 0.56s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* ==================== LIQUID GLASS MODERN ENHANCEMENT ==================== */
+
+body.theme-liquid {
+  background:
+    radial-gradient(circle at 14% 12%, rgba(56, 189, 248, 0.14), transparent 36%),
+    radial-gradient(circle at 86% 18%, rgba(37, 99, 235, 0.16), transparent 40%),
+    radial-gradient(circle at 52% 92%, rgba(14, 165, 233, 0.10), transparent 42%),
+    var(--bg-canvas);
+}
+
+body.theme-liquid .surface-panel {
+  background: rgba(17, 31, 54, 0.78);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: 0 16px 40px rgba(3, 10, 24, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+body.theme-liquid .top-nav {
+  background: rgba(11, 23, 43, 0.82);
+  backdrop-filter: blur(16px) saturate(135%);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
+}
+
+/* Disable backdrop-filter on surfaces sitting directly over active 3D WebGL canvas */
+body.theme-liquid.mode-3d-active .board-stage-panel {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: #111f36;
+}
+
+/* ==================== AUTHENTIC WINDOWS 98 RETRO MODE ==================== */
+
+body.theme-98 {
+  --bg-canvas: #008080;
+  --bg-surface: #c0c0c0;
+  --bg-surface-elevated: #d4d0c8;
+  --bg-input: #ffffff;
+  --border-subtle: #808080;
+  --border-strong: #000000;
+  --text-primary: #000000;
+  --text-secondary: #333333;
+  --accent-primary: #000080;
+  --accent-primary-hover: #1084d0;
+  --accent-sky: #000080;
+  --accent-win: #006400;
+  --accent-loss: #b91c1c;
+  --accent-gold: #854d0e;
+  --radius-outer: 0px;
+  --radius-inner: 0px;
+
+  background: #008080;
+  color: #000000;
+  font-family: 'Tahoma', 'MS Sans Serif', 'Segoe UI', sans-serif;
+  letter-spacing: 0;
+}
+
+body.theme-98 .surface-panel,
+body.theme-98 .modal-card {
+  background: #c0c0c0;
+  border-radius: 0;
+  border: 2px solid;
+  border-color: #ffffff #404040 #404040 #ffffff;
+  box-shadow: inset 1px 1px 0 #dfdfdf, inset -1px -1px 0 #808080, 3px 3px 0 rgba(0, 0, 0, 0.35);
+  backdrop-filter: none;
+}
+
+body.theme-98 .panel-header,
+body.theme-98 .auth-header {
+  background: linear-gradient(90deg, #000080 0%, #1084d0 100%);
+  color: #ffffff;
+  border-bottom: 2px solid #808080;
+  border-radius: 0;
+  padding: 6px 10px;
+}
+
+body.theme-98 .panel-header h2,
+body.theme-98 .panel-header .muted-meta,
+body.theme-98 .auth-header .brand-wordmark,
+body.theme-98 .auth-header .brand-wordmark span {
+  color: #ffffff;
+}
+
+body.theme-98 .top-nav {
+  background: #c0c0c0;
+  border-bottom: 2px solid #404040;
+  box-shadow: inset 0 2px 0 #ffffff;
+  backdrop-filter: none;
+}
+
+body.theme-98 .nav-brand,
+body.theme-98 .nav-brand .brand-wordmark,
+body.theme-98 .nav-link,
+body.theme-98 .user-trigger {
+  color: #000000;
+}
+
+body.theme-98 .nav-link.active {
+  color: #000080;
+  border-bottom-color: #000080;
+  font-weight: 700;
+}
+
+body.theme-98 .btn,
+body.theme-98 .seg-btn,
+body.theme-98 .seg-mini-btn,
+body.theme-98 .user-trigger {
+  border-radius: 0;
+  background: #c0c0c0;
+  color: #000000;
+  border: 2px solid;
+  border-color: #ffffff #404040 #404040 #ffffff;
+  box-shadow: inset 1px 1px 0 #dfdfdf, inset -1px -1px 0 #808080;
+}
+
+body.theme-98 .btn:active,
+body.theme-98 .seg-btn.active,
+body.theme-98 .seg-mini-btn.active {
+  border-color: #404040 #ffffff #ffffff #404040;
+  box-shadow: inset 1px 1px 0 #808080;
+  background: #000080;
+  color: #ffffff;
+}
+
+body.theme-98 .btn.primary {
+  background: #000080;
+  color: #ffffff;
+}
+
+body.theme-98 .btn.primary:hover {
+  background: #1084d0;
+  color: #ffffff;
+}
+
+body.theme-98 .btn.danger {
+  background: #b91c1c;
+  color: #ffffff;
+}
+
+body.theme-98 .input-field,
+body.theme-98 select,
+body.theme-98 textarea {
+  border-radius: 0;
+  background: #ffffff;
+  color: #000000;
+  border: 2px solid;
+  border-color: #404040 #ffffff #ffffff #404040;
+  box-shadow: inset 1px 1px 0 #808080;
+}
+
+body.theme-98 .segmented-tabs,
+body.theme-98 .segmented-mini {
+  background: #c0c0c0;
+  border-radius: 0;
+  border: 1px solid #808080;
+  padding: 2px;
+}
+
+body.theme-98 .player-clock-bar,
+body.theme-98 .capture-tray,
+body.theme-98 .crazyhouse-pocket,
+body.theme-98 .variant-hud-bar,
+body.theme-98 .call-controls-bar,
+body.theme-98 .controls-3d-bar,
+body.theme-98 .adsense-slot-box,
+body.theme-98 .profile-detail-item,
+body.theme-98 .list-row,
+body.theme-98 .video-chess-workspace {
+  border-radius: 0;
+  background: #dfdfdf;
+  color: #000000;
+  border: 2px solid;
+  border-color: #808080 #ffffff #ffffff #808080;
+}
+
+body.theme-98 .clock-readout {
+  background: #000000;
+  color: #00ff00;
+  border-radius: 0;
+  border: 2px inset #808080;
+}
+
+body.theme-98 .board-frame,
+body.theme-98 .chess-board,
+body.theme-98 .chess-board-3d {
+  border-radius: 0;
+  border: 3px solid;
+  border-color: #404040 #ffffff #ffffff #404040;
+}
+
+body.theme-98 .toast-item {
+  border-radius: 0;
+  background: #ffffe1;
+  color: #000000;
+  border: 2px solid #000000;
+  box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.4);
+}
+
+body.theme-98 .danger-zone-box {
+  border-radius: 0;
+  background: #f5d0d0;
+  border: 2px solid #b91c1c;
+  color: #000000;
+}
+
+body.theme-98 .danger-zone-box h3 {
+  color: #991b1b;
+}
+
+body.theme-98 .screen-share-notice {
+  border-radius: 0;
+  background: #ffffe1;
+  border: 2px solid #000080;
+  color: #000000;
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;

@@ -1,0 +1,97 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public non-PII Chess98 player profile and theme preferences synced via Firebase Auth",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "provider": {
+          "type": "string",
+          "enum": ["google", "facebook", "apple", "password", "guest"]
+        },
+        "uiTheme": {
+          "type": "string",
+          "enum": ["liquid", "win98"]
+        },
+        "pieceTheme": {
+          "type": "string",
+          "enum": ["staunton", "royal_gold", "neon_glass", "retro_98", "wood_carved", "minimal_neo"]
+        },
+        "boardTheme": {
+          "type": "string",
+          "enum": ["ocean", "wood", "emerald"]
+        },
+        "nationality": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 3,
+          "pattern": "^[A-Z]{2,3}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "provider", "uiTheme", "pieceTheme", "boardTheme", "nationality", "createdAt", "updatedAt"]
+    },
+    "UserPrivateAccount": {
+      "title": "UserPrivateAccount",
+      "description": "Owner-only PII record for a Firebase-authenticated Chess98 account",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 254
+        },
+        "provider": {
+          "type": "string",
+          "enum": ["google", "facebook", "apple"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "provider", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/userProfiles/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Owner-managed Chess98 user preferences and non-PII profile"
+    },
+    "/userProfiles/{userId}/private/{docId}": {
+      "schema": {
+        "$ref": "#/entities/UserPrivateAccount"
+      },
+      "description": "Strictly owner-only PII subcollection (email, auth provider)"
+    }
+  }
+}

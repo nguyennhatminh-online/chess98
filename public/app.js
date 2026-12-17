@@ -7,7 +7,8 @@ let currentUser = null;
 let currentRoom = null;
 let isBotMatch = false;
 let botUserSide = 'w';
-let botDepth = 12;
+let botTargetElo = 1400;
+let botDepth = 8;
 let botThinking = false;
 let botTimerInterval = null;
 
@@ -19,7 +20,9 @@ let selectedDropPiece = null;
 let lastMoveSquares = null; // { from, to }
 let lastMoveFx = null; // { to, isDrop, wasCapture }
 let boardFlipped = false;
-let currentBoardTheme = 'ocean';
+let currentUiTheme = localStorage.getItem('chess98_ui_theme') || 'liquid';
+let currentPieceTheme = localStorage.getItem('chess98_piece_theme') || 'staunton';
+let currentBoardTheme = localStorage.getItem('chess98_board_theme') || 'ocean';
 let soundMuted = false;
 
 let capturedByWhite = []; // Black pieces captured by White
@@ -49,9 +52,8 @@ let lessonChess = null;
 let oauthPopupRef = null;
 let oauthPollTimer = null;
 
-// 3D scene state
-let scene3DInit = false;
-let pieces3DGroup = null;
+// Interactive 3D Chess mode state
+let is3DMode = false;
 
 // ==================== HELPERS ====================
 
@@ -257,41 +259,129 @@ function playTone(ctx, { type = 'sine', freqStart, freqEnd, startOffset = 0, dur
   osc.stop(now + duration + 0.02);
 }
 
+function playNoiseBurst(ctx, { duration = 0.22, volume = 0.14, lowpassHz = 900, startOffset = 0 }) {
+  const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * duration));
+  const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < sampleCount; i++) {
+    data[i] = (Math.random() * 2 - 1) * (1 - i / sampleCount);
+  }
+  const src = ctx.createBufferSource();
+  src.buffer = buffer;
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(lowpassHz, ctx.currentTime + startOffset);
+  const gain = ctx.createGain();
+  const now = ctx.currentTime + startOffset;
+  gain.gain.setValueAtTime(volume, now);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+  src.connect(filter);
+  filter.connect(gain);
+  gain.connect(ctx.destination);
+  src.start(now);
+  src.stop(now + duration + 0.02);
+}
+
 function playChessSound(type) {
   if (soundMuted) return;
   const ctx = ensureAudioCtx();
   if (!ctx) return;
 
+  const isRetro98 = currentUiTheme === 'win98';
+
+  if (isRetro98) {
+    // Authentic 8-bit chiptune square-wave SFX for Windows 98 Mode
+    if (type === 'move') {
+      playTone(ctx, { type: 'square', freqStart: 440, freqEnd: 293.66, duration: 0.055, volume: 0.085 });
+    } else if (type === 'capture') {
+      playTone(ctx, { type: 'square', freqStart: 587.33, freqEnd: 185, duration: 0.09, volume: 0.1 });
+      playTone(ctx, { type: 'square', freqStart: 220, freqEnd: 110, startOffset: 0.05, duration: 0.09, volume: 0.09 });
+    } else if (type === 'drop') {
+      // Crisp 8-bit Crazyhouse piece drop arpeggio
+      playTone(ctx, { type: 'square', freqStart: 330, freqEnd: 330, startOffset: 0, duration: 0.045, volume: 0.09 });
+      playTone(ctx, { type: 'square', freqStart: 523.25, freqEnd: 523.25, startOffset: 0.045, duration: 0.05, volume: 0.095 });
+      playTone(ctx, { type: 'square', freqStart: 783.99, freqEnd: 659.25, startOffset: 0.095, duration: 0.07, volume: 0.09 });
+    } else if (type === 'explode') {
+      // 8-bit Atomic blast!
+      playNoiseBurst(ctx, { duration: 0.28, volume: 0.16, lowpassHz: 680 });
+      playTone(ctx, { type: 'square', freqStart: 180, freqEnd: 42, duration: 0.26, volume: 0.13 });
+    } else if (type === 'duck') {
+      // Retro 8-bit quack!
+      playTone(ctx, { type: 'square', freqStart: 520, freqEnd: 740, startOffset: 0, duration: 0.06, volume: 0.09 });
+      playTone(ctx, { type: 'square', freqStart: 680, freqEnd: 420, startOffset: 0.06, duration: 0.08, volume: 0.085 });
+    } else if (type === 'check') {
+      playTone(ctx, { type: 'square', freqStart: 880, freqEnd: 880, startOffset: 0, duration: 0.08, volume: 0.11 });
+      playTone(ctx, { type: 'square', freqStart: 1174.66, freqEnd: 1174.66, startOffset: 0.09, duration: 0.08, volume: 0.11 });
+      playTone(ctx, { type: 'square', freqStart: 1567.98, freqEnd: 1318.51, startOffset: 0.18, duration: 0.14, volume: 0.11 });
+    } else if (type === 'castle') {
+      playTone(ctx, { type: 'square', freqStart: 392, freqEnd: 392, startOffset: 0, duration: 0.055, volume: 0.09 });
+      playTone(ctx, { type: 'square', freqStart: 523.25, freqEnd: 523.25, startOffset: 0.075, duration: 0.065, volume: 0.09 });
+    } else if (type === 'promote') {
+      [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) => {
+        playTone(ctx, { type: 'square', freqStart: f, freqEnd: f, startOffset: idx * 0.06, duration: 0.07, volume: 0.095 });
+      });
+    } else if (type === 'victory') {
+      [523.25, 659.25, 783.99, 1046.5, 1318.51].forEach((f, idx) => {
+        playTone(ctx, { type: 'square', freqStart: f, freqEnd: f, startOffset: idx * 0.085, duration: 0.14, volume: 0.095 });
+      });
+    } else if (type === 'defeat') {
+      [392.0, 349.23, 311.13, 261.63, 196.0].forEach((f, idx) => {
+        playTone(ctx, { type: 'square', freqStart: f, freqEnd: f * 0.94, startOffset: idx * 0.1, duration: 0.15, volume: 0.09 });
+      });
+    } else if (type === 'draw') {
+      playTone(ctx, { type: 'square', freqStart: 440, freqEnd: 440, startOffset: 0, duration: 0.1, volume: 0.085 });
+      playTone(ctx, { type: 'square', freqStart: 440, freqEnd: 440, startOffset: 0.13, duration: 0.12, volume: 0.085 });
+    } else if (type === 'notify') {
+      playTone(ctx, { type: 'square', freqStart: 659.25, freqEnd: 880, duration: 0.09, volume: 0.075 });
+    }
+    return;
+  }
+
+  // Smooth modern harmonic Liquid Glass SFX
   if (type === 'move') {
-    playTone(ctx, { type: 'triangle', freqStart: 280, freqEnd: 170, duration: 0.08, volume: 0.14 });
-    playTone(ctx, { type: 'sine', freqStart: 520, freqEnd: 310, startOffset: 0.02, duration: 0.07, volume: 0.06 });
+    playTone(ctx, { type: 'sine', freqStart: 320, freqEnd: 195, duration: 0.09, volume: 0.13 });
+    playTone(ctx, { type: 'triangle', freqStart: 640, freqEnd: 410, startOffset: 0.015, duration: 0.08, volume: 0.06 });
   } else if (type === 'capture') {
-    playTone(ctx, { type: 'sawtooth', freqStart: 360, freqEnd: 110, duration: 0.14, volume: 0.15 });
-    playTone(ctx, { type: 'triangle', freqStart: 620, freqEnd: 240, startOffset: 0.03, duration: 0.12, volume: 0.1 });
+    playTone(ctx, { type: 'triangle', freqStart: 420, freqEnd: 135, duration: 0.15, volume: 0.16 });
+    playTone(ctx, { type: 'sine', freqStart: 740, freqEnd: 290, startOffset: 0.025, duration: 0.13, volume: 0.11 });
+  } else if (type === 'drop') {
+    // Smooth glass chime + tactile thud for Crazyhouse pocket drops
+    playTone(ctx, { type: 'sine', freqStart: 240, freqEnd: 150, startOffset: 0, duration: 0.08, volume: 0.14 });
+    playTone(ctx, { type: 'triangle', freqStart: 587.33, freqEnd: 880, startOffset: 0.02, duration: 0.14, volume: 0.11 });
+    playTone(ctx, { type: 'sine', freqStart: 1174.66, freqEnd: 1046.5, startOffset: 0.06, duration: 0.15, volume: 0.07 });
+  } else if (type === 'explode') {
+    // Deep cinematic Atomic shockwave
+    playNoiseBurst(ctx, { duration: 0.36, volume: 0.2, lowpassHz: 1100 });
+    playTone(ctx, { type: 'sawtooth', freqStart: 150, freqEnd: 36, duration: 0.34, volume: 0.16 });
+    playTone(ctx, { type: 'sine', freqStart: 95, freqEnd: 28, startOffset: 0.03, duration: 0.32, volume: 0.18 });
+  } else if (type === 'duck') {
+    // Playful smooth Rubber Duck quack
+    playTone(ctx, { type: 'triangle', freqStart: 480, freqEnd: 760, startOffset: 0, duration: 0.075, volume: 0.12 });
+    playTone(ctx, { type: 'sine', freqStart: 720, freqEnd: 440, startOffset: 0.065, duration: 0.1, volume: 0.1 });
   } else if (type === 'check') {
     // Unmistakable sharp check alert sound (double high-contrast chime + urgent harmonic)
-    playTone(ctx, { type: 'sawtooth', freqStart: 880, freqEnd: 740, startOffset: 0, duration: 0.14, volume: 0.14 });
+    playTone(ctx, { type: 'sawtooth', freqStart: 880, freqEnd: 740, startOffset: 0, duration: 0.14, volume: 0.13 });
     playTone(ctx, { type: 'triangle', freqStart: 1318.5, freqEnd: 1174.6, startOffset: 0.01, duration: 0.16, volume: 0.12 });
-    playTone(ctx, { type: 'sawtooth', freqStart: 987.77, freqEnd: 880, startOffset: 0.16, duration: 0.22, volume: 0.16 });
+    playTone(ctx, { type: 'sawtooth', freqStart: 987.77, freqEnd: 880, startOffset: 0.16, duration: 0.22, volume: 0.15 });
     playTone(ctx, { type: 'triangle', freqStart: 1480, freqEnd: 1318.5, startOffset: 0.17, duration: 0.24, volume: 0.11 });
   } else if (type === 'castle') {
-    playTone(ctx, { type: 'triangle', freqStart: 260, freqEnd: 160, startOffset: 0, duration: 0.08, volume: 0.13 });
-    playTone(ctx, { type: 'triangle', freqStart: 310, freqEnd: 190, startOffset: 0.1, duration: 0.09, volume: 0.13 });
+    playTone(ctx, { type: 'sine', freqStart: 280, freqEnd: 180, startOffset: 0, duration: 0.09, volume: 0.13 });
+    playTone(ctx, { type: 'sine', freqStart: 350, freqEnd: 220, startOffset: 0.1, duration: 0.1, volume: 0.13 });
   } else if (type === 'promote') {
-    playTone(ctx, { type: 'triangle', freqStart: 523.25, freqEnd: 523.25, startOffset: 0, duration: 0.1, volume: 0.12 });
+    playTone(ctx, { type: 'sine', freqStart: 523.25, freqEnd: 523.25, startOffset: 0, duration: 0.1, volume: 0.12 });
     playTone(ctx, { type: 'triangle', freqStart: 659.25, freqEnd: 659.25, startOffset: 0.09, duration: 0.1, volume: 0.12 });
-    playTone(ctx, { type: 'triangle', freqStart: 783.99, freqEnd: 1046.5, startOffset: 0.18, duration: 0.2, volume: 0.14 });
+    playTone(ctx, { type: 'sine', freqStart: 783.99, freqEnd: 1046.5, startOffset: 0.18, duration: 0.22, volume: 0.14 });
   } else if (type === 'victory') {
     [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) => {
-      playTone(ctx, { type: 'triangle', freqStart: f, freqEnd: f, startOffset: idx * 0.1, duration: 0.24, volume: 0.14 });
+      playTone(ctx, { type: 'triangle', freqStart: f, freqEnd: f, startOffset: idx * 0.1, duration: 0.26, volume: 0.14 });
     });
   } else if (type === 'defeat') {
     [392.0, 349.23, 311.13, 261.63].forEach((f, idx) => {
-      playTone(ctx, { type: 'sawtooth', freqStart: f, freqEnd: f * 0.96, startOffset: idx * 0.13, duration: 0.22, volume: 0.1 });
+      playTone(ctx, { type: 'sine', freqStart: f, freqEnd: f * 0.96, startOffset: idx * 0.13, duration: 0.24, volume: 0.12 });
     });
   } else if (type === 'draw') {
-    playTone(ctx, { type: 'triangle', freqStart: 440, freqEnd: 440, startOffset: 0, duration: 0.18, volume: 0.11 });
-    playTone(ctx, { type: 'triangle', freqStart: 554.37, freqEnd: 554.37, startOffset: 0.16, duration: 0.22, volume: 0.11 });
+    playTone(ctx, { type: 'sine', freqStart: 440, freqEnd: 440, startOffset: 0, duration: 0.18, volume: 0.11 });
+    playTone(ctx, { type: 'sine', freqStart: 554.37, freqEnd: 554.37, startOffset: 0.16, duration: 0.22, volume: 0.11 });
   } else if (type === 'notify') {
     playTone(ctx, { type: 'sine', freqStart: 660, freqEnd: 880, duration: 0.14, volume: 0.09 });
   }
@@ -299,9 +389,19 @@ function playChessSound(type) {
 
 document.getElementById('btnSoundToggle').onclick = () => {
   soundMuted = !soundMuted;
-  document.getElementById('btnSoundToggle').textContent = soundMuted ? 'SFX: Tắt' : 'SFX: Bật';
+  updateSoundToggleLabel();
   if (!soundMuted) playChessSound('notify');
 };
+
+function updateSoundToggleLabel() {
+  const btn = document.getElementById('btnSoundToggle');
+  if (!btn) return;
+  if (soundMuted) {
+    btn.textContent = 'SFX: Tắt';
+  } else {
+    btn.textContent = currentUiTheme === 'win98' ? 'SFX: 8-Bit' : 'SFX: Glass';
+  }
+}
 
 function flashCheckBanner(bannerId, frameId) {
   const el = document.getElementById(bannerId);
@@ -331,6 +431,131 @@ function triggerCaptureBurst(sqId) {
   ring.className = 'capture-burst-fx';
   sqEl.appendChild(ring);
   setTimeout(() => ring.remove(), 450);
+}
+
+function triggerAtomicExplosion(squares, idPrefix = 'sq_', frameId = 'mainBoardFrame') {
+  if (!Array.isArray(squares) || !squares.length) return;
+  squares.forEach((sq) => {
+    const sqEl = document.getElementById(`${idPrefix}${sq}`);
+    if (sqEl) {
+      const ring = document.createElement('div');
+      ring.className = 'atomic-blast-ring';
+      sqEl.appendChild(ring);
+      setTimeout(() => ring.remove(), 650);
+    }
+  });
+  if (frameId) triggerBoardShake(frameId);
+  if (is3DMode && window.Chess3D?.isInitialized()) {
+    window.Chess3D.triggerExplosion(squares);
+  }
+}
+
+// ==================== DUAL UI THEME (98 MODE / LIQUID GLASS) & PIECE THEMES ====================
+
+function applyUiTheme(theme, persist = true) {
+  const normalized = theme === 'win98' ? 'win98' : 'liquid';
+  currentUiTheme = normalized;
+  document.body.classList.toggle('theme-98', normalized === 'win98');
+  document.body.classList.toggle('theme-liquid', normalized === 'liquid');
+  document.querySelectorAll('.ui-theme-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.uiTheme === normalized);
+  });
+  updateSoundToggleLabel();
+  if (persist) {
+    try { localStorage.setItem('chess98_ui_theme', normalized); } catch {}
+    window.Chess98Firebase?.updatePreferencesInFirestore({ uiTheme: normalized });
+  }
+  if (window.Chess3D?.isInitialized()) {
+    window.Chess3D.setThemes(currentBoardTheme, currentPieceTheme, currentUiTheme);
+  }
+}
+
+function applyPieceTheme(themeId, persist = true) {
+  const safeId = window.ChessPieces?.setPieceTheme(themeId) || 'staunton';
+  currentPieceTheme = safeId;
+  const sel = document.getElementById('pieceThemeSelect');
+  if (sel && sel.value !== safeId) sel.value = safeId;
+  if (persist) {
+    try { localStorage.setItem('chess98_piece_theme', safeId); } catch {}
+    window.Chess98Firebase?.updatePreferencesInFirestore({ pieceTheme: safeId });
+  }
+  initStaticSvgs();
+  if (currentUser) updateHeaderUserUI();
+  renderBoard2D(currentRoom ? currentRoom.fen : lastFenTracked);
+  renderCapturedTrays();
+  if (currentRoom) updateClockBarsUI();
+  if (document.getElementById('viewLearn')?.classList.contains('active')) {
+    renderPieceGuide();
+    renderLearnView();
+  }
+  if (window.Chess3D?.isInitialized()) {
+    window.Chess3D.setThemes(currentBoardTheme, currentPieceTheme, currentUiTheme);
+    sync3DBoard();
+  }
+}
+
+function applyBoardTheme(themeId, persist = true) {
+  const safe = ['ocean', 'wood', 'emerald'].includes(themeId) ? themeId : 'ocean';
+  currentBoardTheme = safe;
+  const sel = document.getElementById('boardThemeSelect');
+  if (sel && sel.value !== safe) sel.value = safe;
+  ['board2DContainer', 'learnBoardContainer', 'videoDuelBoardContainer', 'videoPuzzleBoardContainer'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.remove('theme-ocean', 'theme-wood', 'theme-emerald');
+    el.classList.add(`theme-${safe}`);
+  });
+  if (persist) {
+    try { localStorage.setItem('chess98_board_theme', safe); } catch {}
+    window.Chess98Firebase?.updatePreferencesInFirestore({ boardTheme: safe });
+  }
+  if (window.Chess3D?.isInitialized()) {
+    window.Chess3D.setThemes(currentBoardTheme, currentPieceTheme, currentUiTheme);
+  }
+}
+
+function getBotEloTierLabel(elo) {
+  const e = Number(elo) || 1400;
+  if (e < 800) return 'Tập sự';
+  if (e < 1200) return 'Nghiệp dư';
+  if (e < 1600) return 'Trung cấp';
+  if (e < 2000) return 'Cao thủ';
+  if (e < 2400) return 'Kiện tướng';
+  if (e < 2800) return 'Đại Kiện Tướng';
+  return 'Siêu Stockfish';
+}
+
+function updateBotEloReadout() {
+  const slider = document.getElementById('botEloSlider');
+  const label = document.getElementById('botEloReadout');
+  if (!slider || !label) return;
+  botTargetElo = Math.max(400, Math.min(3200, Number(slider.value) || 1400));
+  botDepth = Math.max(1, Math.min(15, Math.round((botTargetElo - 200) / 200)));
+  label.textContent = `${botTargetElo} ELO · ${getBotEloTierLabel(botTargetElo)}`;
+}
+
+async function loadPublicAdSenseConfig() {
+  try {
+    const { ok, data } = await apiFetch('/api/config/public');
+    const mount = document.getElementById('adsenseUnitMount');
+    if (!ok || !data || !mount) return;
+    const client = String(data.adsenseClient || '').trim();
+    const slot = String(data.adsenseSlot || '').trim();
+    if (client && !client.includes('0000000000000000')) {
+      if (!document.querySelector('script[data-adsense-loader="1"]')) {
+        const s = document.createElement('script');
+        s.async = true;
+        s.crossOrigin = 'anonymous';
+        s.dataset.adsenseLoader = '1';
+        s.src = `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(client)}`;
+        document.head.appendChild(s);
+      }
+      mount.innerHTML = `<ins class="adsbygoogle" style="display:block;width:100%;min-height:90px;" data-ad-client="${escapeHtml(client)}" ${slot ? `data-ad-slot="${escapeHtml(slot)}"` : ''} data-ad-format="auto" data-full-width-responsive="true"></ins>`;
+      try {
+        (window.adsbygoogle = window.adsbygoogle || []).push({});
+      } catch {}
+    }
+  } catch {}
 }
 
 function triggerVictoryConfetti() {
@@ -524,44 +749,74 @@ async function startOAuthFlow(provider) {
   const hintBox = document.getElementById('oauthHintBox');
   hintBox.style.display = 'none';
 
-  const remember = document.getElementById('authRememberMe').checked ? '1' : '0';
-  const { ok, data } = await apiFetch(`/api/auth/oauth/${provider}/url?remember=${remember}`);
+  const remember = document.getElementById('authRememberMe').checked;
+  const providerNames = { google: 'Google', apple: 'Apple', facebook: 'Facebook' };
+  const pLabel = providerNames[provider] || provider;
+
+  if (window.Chess98Firebase && typeof window.Chess98Firebase.signInWithProvider === 'function') {
+    try {
+      const userData = await window.Chess98Firebase.signInWithProvider(provider, remember);
+      enterAppWithUser(userData);
+      showToast(`Đăng nhập Firebase (${pLabel}) thành công!`, 'success');
+      return;
+    } catch (err) {
+      const code = String(err?.code || '');
+      const msg = String(err?.message || '');
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        showToast(`Bạn đã đóng cửa sổ đăng nhập ${pLabel}.`, 'info');
+        return;
+      }
+      if (code === 'auth/popup-blocked') {
+        showAuthError('Trình duyệt đã chặn cửa sổ bật lên (popup). Vui lòng cho phép popup để đăng nhập Firebase.');
+        return;
+      }
+      if (code === 'auth/operation-not-allowed') {
+        hintBox.style.display = 'block';
+        hintBox.textContent = `Nhà cung cấp ${pLabel} chưa được bật trong Firebase Console (Authentication → Sign-in method). Đăng nhập Google đã sẵn sàng ngay lập tức, hoặc bạn có thể nhấn "Chơi ngay với tư cách Khách (Guest)".`;
+        return;
+      }
+      if (code === 'auth/unauthorized-domain') {
+        hintBox.style.display = 'block';
+        hintBox.textContent = `Tên miền hiện tại (${window.location.hostname}) cần được thêm vào Authorized Domains trong Firebase Console → Authentication → Settings.`;
+        return;
+      }
+      showAuthError(msg || `Đăng nhập Firebase ${pLabel} thất bại.`);
+      return;
+    }
+  }
+
+  // Fallback legacy OAuth endpoint if Firebase module is unavailable
+  const { ok, data } = await apiFetch(`/api/auth/oauth/${provider}/url?remember=${remember ? '1' : '0'}`);
   if (!ok || !data.url) {
     hintBox.style.display = 'block';
-    hintBox.textContent = data.error || `Không thể khởi tạo đăng nhập ${provider}.`;
-    if (data.callbackUrl) {
-      const cbLine = document.createElement('div');
-      cbLine.style.marginTop = '6px';
-      cbLine.textContent = `Callback URL: ${data.callbackUrl}`;
-      hintBox.appendChild(cbLine);
-    }
+    hintBox.textContent = data.error || `Không thể khởi tạo đăng nhập ${pLabel}.`;
     return;
   }
-
-  // Open provider's authorization URL directly from user click gesture
-  const popup = window.open(data.url, `oauth_${provider}`, 'width=560,height=680');
-  if (!popup) {
-    showAuthError('Trình duyệt đã chặn cửa sổ bật lên (popup). Vui lòng cho phép popup để đăng nhập.');
-    return;
-  }
-
-  oauthPopupRef = popup;
-  stopOAuthPolling();
-  oauthPollTimer = setInterval(async () => {
-    if (!popup.closed) return;
-    stopOAuthPolling();
-    oauthPopupRef = null;
-    const { ok: meOk, data: meData } = await apiFetch('/api/auth/me');
-    if (meOk && meData.authenticated && meData.user && !currentUser) {
-      enterAppWithUser(meData.user);
-      showToast('Đăng nhập thành công!', 'success');
-    }
-  }, 500);
+  showAuthError('Đang tải Firebase Authentication SDK, vui lòng thử lại sau giây lát.');
 }
 
 document.getElementById('btnOAuthGoogle').onclick = () => startOAuthFlow('google');
 document.getElementById('btnOAuthApple').onclick = () => startOAuthFlow('apple');
 document.getElementById('btnOAuthFacebook').onclick = () => startOAuthFlow('facebook');
+
+const btnGuestPlay = document.getElementById('btnGuestPlay');
+if (btnGuestPlay) {
+  btnGuestPlay.onclick = async () => {
+    showAuthError('');
+    btnGuestPlay.disabled = true;
+    try {
+      const { ok, data } = await apiFetch('/api/auth/guest', { method: 'POST', body: {} });
+      if (!ok) {
+        showAuthError(data.error || 'Không thể khởi tạo chế độ Khách (Guest).');
+        return;
+      }
+      enterAppWithUser(data);
+      showToast(`Chào mừng ${data.username}! Bạn đang chơi ở chế độ Khách (Guest).`, 'success');
+    } finally {
+      btnGuestPlay.disabled = false;
+    }
+  };
+}
 
 function enterAppWithUser(user) {
   currentUser = user;
@@ -602,6 +857,7 @@ socket.on('connect', () => {
 document.getElementById('btnLogout').onclick = async () => {
   stopBotClock();
   if (typeof window.cleanupVideoStudioOnLogout === 'function') window.cleanupVideoStudioOnLogout();
+  await window.Chess98Firebase?.signOutFirebase();
   await apiFetch('/api/auth/logout', { method: 'POST' });
   currentUser = null;
   currentRoom = null;
@@ -1207,7 +1463,7 @@ function startStockfishBotMatch(customFen = null, overrideVariant = null) {
   stopBotClock();
   const cfg = getTimeSettingsFromUI();
   const variant = overrideVariant || document.getElementById('botVariantSelect').value || 'standard';
-  botDepth = Number(document.getElementById('botDepthSelect').value) || 12;
+  updateBotEloReadout();
   const sideChoice = document.getElementById('botSideSelect').value;
   botUserSide = sideChoice === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : sideChoice;
   boardFlipped = botUserSide === 'b';
@@ -1227,14 +1483,14 @@ function startStockfishBotMatch(customFen = null, overrideVariant = null) {
     : new ChessVariants.VariantChess(variant);
   lastFenTracked = engine.fen();
 
-  const botEloMap = { 4: 1100, 8: 1750, 12: 2450, 15: 3200 };
   const vMeta = ChessVariants.VARIANT_META[variant] || ChessVariants.VARIANT_META.standard;
+  const usesStockfish = ['standard', 'chess960', 'koth', 'threecheck'].includes(variant);
   const botPlayer = {
     id: -19,
-    username: variant === 'standard' || variant === 'chess960' || variant === 'koth' || variant === 'threecheck'
-      ? `Stockfish API (${vMeta.badge} · D${botDepth})`
-      : `Bot ${vMeta.short}`,
-    elo: botEloMap[botDepth] || 2450,
+    username: usesStockfish
+      ? `Stockfish API (${botTargetElo} ELO)`
+      : `Bot ${vMeta.short} (${botTargetElo} ELO)`,
+    elo: botTargetElo,
     avatar: 'king'
   };
 
@@ -1262,7 +1518,10 @@ function startStockfishBotMatch(customFen = null, overrideVariant = null) {
   renderCapturedTrays();
   renderMoveHistory();
   updateEvalSidebar(currentRoom.fen, 0, null);
-  if (scene3DInit) rebuild3DPieces(currentRoom.fen);
+  if (is3DMode && window.Chess3D?.isInitialized()) {
+    window.Chess3D.setCameraPreset(boardFlipped ? 'black' : 'white');
+    sync3DBoard();
+  }
   playChessSound('notify');
 
   botTimerInterval = setInterval(() => {
@@ -1301,20 +1560,37 @@ async function requestStockfishBotTurn() {
   botThinking = true;
   const eng = currentRoom.engine;
   const variant = eng.variant;
-  document.getElementById('engineStatusMeta').textContent = `Stockfish / Variant Bot đang tính nước (${ChessVariants.VARIANT_META[variant].short})...`;
+  const vShort = ChessVariants.VARIANT_META[variant]?.short || variant;
+  document.getElementById('engineStatusMeta').textContent = `Bot ${botTargetElo} ELO đang tính nước (${vShort})...`;
 
   let chosenInput = null;
   let evalRes = null;
 
-  // Use live Stockfish API for standard, chess960, koth, threecheck
-  if (variant === 'standard' || variant === 'chess960' || variant === 'koth' || variant === 'threecheck') {
-    // Check immediate variant tactical win first (e.g., King to hill in KOTH, or 3rd check in Three-Check)
+  // Duck Chess Phase 2: Bot places the Rubber Duck
+  if (variant === 'duck' && eng.duckPhase === 'place_duck') {
+    await new Promise((r) => setTimeout(r, 280));
+    const duckPick = eng.chooseVariantBotMove(botTargetElo);
+    if (duckPick && duckPick.placeDuck) {
+      chosenInput = { placeDuck: duckPick.placeDuck };
+    }
+  } else if (['standard', 'chess960', 'koth', 'threecheck'].includes(variant)) {
+    // Check immediate variant tactical win first
     if (variant === 'koth') {
       const hillWin = eng.moves().find((m) => m.piece === 'k' && ChessVariants.HILL_SQUARES.includes(m.to));
       if (hillWin) chosenInput = { from: hillWin.from, to: hillWin.to, promotion: hillWin.promotion || 'q' };
     } else if (variant === 'threecheck' && (eng.checksGiven[eng.turn()] || 0) >= 2) {
       const checkWin = eng.moves().find((m) => m.san && (m.san.includes('+') || m.san.includes('#')));
       if (checkWin) chosenInput = { from: checkWin.from, to: checkWin.to, promotion: checkWin.promotion || 'q' };
+    }
+
+    // Scale human-like softness for low ELO slider settings (< 1200)
+    const softenChance = botTargetElo < 800 ? 0.65 : botTargetElo < 1200 ? 0.35 : 0;
+    if (!chosenInput && softenChance > 0 && Math.random() < softenChance) {
+      await new Promise((r) => setTimeout(r, 260));
+      const softMove = eng.chooseVariantBotMove(botTargetElo);
+      if (softMove) {
+        chosenInput = { from: softMove.from, to: softMove.to, promotion: softMove.promotion || 'q' };
+      }
     }
 
     if (!chosenInput) {
@@ -1334,13 +1610,15 @@ async function requestStockfishBotTurn() {
       }
     }
   } else {
-    // Antichess & Crazyhouse: slight natural delay + smart variant bot
-    await new Promise((r) => setTimeout(r, 340));
-    const vMove = eng.chooseVariantBotMove();
+    // All Lichess specialty variants (Crazyhouse, Antichess, Atomic, Horde, Racing Kings, Duck)
+    await new Promise((r) => setTimeout(r, 320));
+    const vMove = eng.chooseVariantBotMove(botTargetElo);
     if (vMove) {
-      chosenInput = vMove.drop
-        ? { drop: vMove.drop, to: vMove.to }
-        : { from: vMove.from, to: vMove.to, promotion: vMove.promotion || 'q' };
+      chosenInput = vMove.placeDuck
+        ? { placeDuck: vMove.placeDuck }
+        : vMove.drop
+          ? { drop: vMove.drop, to: vMove.to }
+          : { from: vMove.from, to: vMove.to, promotion: vMove.promotion || 'q' };
     }
   }
 
@@ -1353,17 +1631,25 @@ async function requestStockfishBotTurn() {
 
   let bMove = chosenInput ? eng.move(chosenInput) : null;
   if (!bMove) {
-    const fallback = eng.chooseVariantBotMove();
+    const fallback = eng.chooseVariantBotMove(botTargetElo);
     if (!fallback) return;
-    bMove = eng.move(fallback.drop ? { drop: fallback.drop, to: fallback.to } : { from: fallback.from, to: fallback.to, promotion: fallback.promotion || 'q' });
+    bMove = eng.move(
+      fallback.placeDuck
+        ? { placeDuck: fallback.placeDuck }
+        : fallback.drop
+          ? { drop: fallback.drop, to: fallback.to }
+          : { from: fallback.from, to: fallback.to, promotion: fallback.promotion || 'q' }
+    );
   }
   if (!bMove) return;
 
   const moverColor = bMove.color;
-  if (moverColor === 'w') {
-    currentRoom.whiteTime = Math.min(86400, currentRoom.whiteTime + (currentRoom.incrementSeconds || 0));
-  } else {
-    currentRoom.blackTime = Math.min(86400, currentRoom.blackTime + (currentRoom.incrementSeconds || 0));
+  if (!bMove.placeDuck && !(variant === 'duck' && eng.duckPhase === 'place_duck')) {
+    if (moverColor === 'w') {
+      currentRoom.whiteTime = Math.min(86400, currentRoom.whiteTime + (currentRoom.incrementSeconds || 0));
+    } else {
+      currentRoom.blackTime = Math.min(86400, currentRoom.blackTime + (currentRoom.incrementSeconds || 0));
+    }
   }
 
   if (currentRoom.clockMode === 'auto') {
@@ -1379,8 +1665,16 @@ async function requestStockfishBotTurn() {
 
   currentRoom.fen = eng.fen();
   lastFenTracked = currentRoom.fen;
-  lastMoveSquares = bMove.drop ? { from: bMove.to, to: bMove.to } : { from: bMove.from, to: bMove.to };
-  lastMoveFx = { to: bMove.to, isDrop: Boolean(bMove.drop), wasCapture: Boolean(bMove.captured) };
+  lastMoveSquares = bMove.placeDuck
+    ? { from: bMove.placeDuck, to: bMove.placeDuck }
+    : bMove.drop
+      ? { from: bMove.to, to: bMove.to }
+      : { from: bMove.from, to: bMove.to };
+  lastMoveFx = {
+    to: bMove.placeDuck || bMove.to,
+    isDrop: Boolean(bMove.drop || bMove.placeDuck),
+    wasCapture: Boolean(bMove.captured)
+  };
   const inCheck = eng.inCheck();
 
   matchMovesLog.push({
@@ -1388,6 +1682,7 @@ async function requestStockfishBotTurn() {
     from: bMove.from,
     to: bMove.to,
     drop: bMove.drop || null,
+    placeDuck: bMove.placeDuck || null,
     color: bMove.color,
     inCheck,
     fenBefore: bMove.fenBefore,
@@ -1399,15 +1694,22 @@ async function requestStockfishBotTurn() {
     if (inCheck) flashCheckBanner('checkBanner', 'mainBoardFrame');
     syncRoomUI();
     renderBoard2D(currentRoom.fen);
-    if (bMove.captured) triggerCaptureBurst(`sq_${bMove.to}`);
+    if (bMove.explodedSquares && bMove.explodedSquares.length) {
+      triggerAtomicExplosion(bMove.explodedSquares, 'sq_', 'mainBoardFrame');
+    } else if (bMove.captured) {
+      triggerCaptureBurst(`sq_${bMove.to}`);
+    }
     renderCapturedTrays();
     renderMoveHistory();
     updateClockBarsUI();
-    if (scene3DInit) rebuild3DPieces(currentRoom.fen);
-    checkBotGameOver(moverColor);
+    const ended = checkBotGameOver(moverColor);
+    // If Duck Chess bot just moved a piece, immediately proceed to Phase 2 (placing the Duck)
+    if (!ended && eng.variant === 'duck' && eng.duckPhase === 'place_duck' && eng.turn() !== botUserSide) {
+      requestStockfishBotTurn();
+    }
   };
 
-  if (bMove.drop) {
+  if (bMove.drop || bMove.placeDuck || is3DMode) {
     finalizeBotMove();
   } else {
     animatePieceGlide(bMove.from, bMove.to, { color: bMove.color, type: bMove.piece }, finalizeBotMove);
@@ -1524,7 +1826,10 @@ socket.on('room_joined', (room) => {
   renderCapturedTrays();
   renderMoveHistory();
   updateEvalSidebar(room.fen, 0, null);
-  if (scene3DInit) rebuild3DPieces(room.fen);
+  if (is3DMode && window.Chess3D?.isInitialized()) {
+    window.Chess3D.setCameraPreset(boardFlipped ? 'black' : 'white');
+    sync3DBoard();
+  }
   playChessSound('notify');
 });
 
@@ -1550,10 +1855,21 @@ function updateVariantHud(engine) {
     rightText = `Chiếu: Trắng ${engine.checksGiven.w}/3 · Đen ${engine.checksGiven.b}/3`;
   } else if (engine.variant === 'antichess') {
     rightText = engine.hasMandatoryCapture() ? 'BẮT BUỘC ĂN QUÂN!' : 'Ăn hết / Mất hết quân thắng';
+  } else if (engine.variant === 'atomic') {
+    rightText = 'Ăn quân phát nổ 3×3 (trừ Tốt)!';
+  } else if (engine.variant === 'horde') {
+    const whiteLeft = engine.board().flat().filter((p) => p && p.color === 'w').length;
+    rightText = `Đội quân Trắng còn: ${whiteLeft} quân`;
   } else if (engine.variant === 'koth') {
     rightText = 'Đích: d4 · e4 · d5 · e5';
+  } else if (engine.variant === 'racingkings') {
+    rightText = 'Cấm chiếu · Đua Vua tới hàng 8';
   } else if (engine.variant === 'crazyhouse') {
-    rightText = 'Nhấn quân trong Kho để thả';
+    rightText = 'Nhấn quân trong Kho để thả xuống bàn';
+  } else if (engine.variant === 'duck') {
+    rightText = engine.duckPhase === 'place_duck'
+      ? 'BƯỚC 2: Bấm ô trống để đặt Con Vịt!'
+      : `BƯỚC 1: Đi quân cờ${engine.duckSquare ? ` · Vịt ở ${engine.duckSquare}` : ''}`;
   }
   document.getElementById('variantHudRight').textContent = rightText;
 }
@@ -1705,15 +2021,20 @@ function renderChessBoardTo(containerId, fen, options = {}) {
   const inCheck = chessInCheck(activeEngine);
   const checkedKingSq = inCheck ? findKingSquare(activeEngine, activeEngine.turn()) : null;
   const isKoth = activeEngine.variant === 'koth';
+  const isDuck = activeEngine.variant === 'duck';
+  const isDuckPlacePhase = isDuck && activeEngine.duckPhase === 'place_duck';
+  const duckTargets = isDuckPlacePhase ? new Set(activeEngine.legalDuckSquares()) : null;
 
   const legalTargets = new Map();
-  if (selectedDrop && activeEngine.variant === 'crazyhouse') {
-    const drops = activeEngine.legalDrops(selectedDrop);
-    for (const d of drops) legalTargets.set(d.to, false);
-  } else if (selectedSq) {
-    const moves = activeEngine.moves({ square: selectedSq, verbose: true });
-    for (const m of moves) {
-      legalTargets.set(m.to, Boolean(m.captured));
+  if (!isDuckPlacePhase) {
+    if (selectedDrop && activeEngine.variant === 'crazyhouse') {
+      const drops = activeEngine.legalDrops(selectedDrop);
+      for (const d of drops) legalTargets.set(d.to, false);
+    } else if (selectedSq) {
+      const moves = activeEngine.moves({ square: selectedSq, verbose: true });
+      for (const m of moves) {
+        legalTargets.set(m.to, Boolean(m.captured));
+      }
     }
   }
 
@@ -1732,11 +2053,14 @@ function renderChessBoardTo(containerId, fen, options = {}) {
       sqDiv.id = `${idPrefix}${sqName}`;
       sqDiv.className = `sq ${(r + c) % 2 === 0 ? 'light' : 'dark'}`;
       if (isKoth && ChessVariants.HILL_SQUARES.includes(sqName)) sqDiv.classList.add('hill-sq');
+      if (activeEngine.variant === 'racingkings' && r === 0) sqDiv.classList.add('hill-sq');
       if (forcedCaptureOrigins.has(sqName)) sqDiv.classList.add('forced-capture-from');
       if (selectedSq === sqName) sqDiv.classList.add('selected');
       if (lastMove && (lastMove.from === sqName || lastMove.to === sqName)) sqDiv.classList.add('last-move-sq');
       if (checkedKingSq === sqName) sqDiv.classList.add('king-in-check');
       if (hintSquares.includes(sqName)) sqDiv.classList.add('hint-sq');
+      if (isDuck && activeEngine.duckSquare === sqName) sqDiv.classList.add('duck-occupied');
+      if (duckTargets && duckTargets.has(sqName)) sqDiv.classList.add('duck-target');
 
       if (colIdx === 0) {
         const rankSpan = document.createElement('span');
@@ -1759,6 +2083,14 @@ function renderChessBoardTo(containerId, fen, options = {}) {
           wrap.classList.add(moveFx.isDrop ? 'piece-dropped' : 'piece-landed');
         }
         wrap.innerHTML = ChessPieces.getPieceSvg(piece.color, piece.type);
+        sqDiv.appendChild(wrap);
+      } else if (isDuck && activeEngine.duckSquare === sqName) {
+        const wrap = document.createElement('div');
+        wrap.className = 'piece-wrapper duck-piece-wrapper';
+        if (moveFx && moveFx.to === sqName) {
+          wrap.classList.add('piece-dropped');
+        }
+        wrap.innerHTML = ChessPieces.getPieceSvg('w', 'duck');
         sqDiv.appendChild(wrap);
       }
 
@@ -1812,6 +2144,7 @@ function renderBoard2D(fen) {
     }
   );
   updateVariantHud(eng);
+  if (is3DMode) sync3DBoard();
 }
 
 function animatePieceGlide(fromSq, toSq, pieceObj, onComplete) {
@@ -1847,6 +2180,20 @@ function animatePieceGlide(fromSq, toSq, pieceObj, onComplete) {
 }
 
 function playMoveAudio(moveObj, inCheck) {
+  if (moveObj?.explodedSquares && moveObj.explodedSquares.length > 0) {
+    playChessSound('explode');
+    if (inCheck) setTimeout(() => playChessSound('check'), 140);
+    return;
+  }
+  if (moveObj?.placeDuck) {
+    playChessSound('duck');
+    return;
+  }
+  if (moveObj?.drop) {
+    playChessSound('drop');
+    if (inCheck) setTimeout(() => playChessSound('check'), 110);
+    return;
+  }
   if (inCheck) {
     playChessSound('check');
   } else if (moveObj?.promotion) {
@@ -1863,8 +2210,18 @@ function playMoveAudio(moveObj, inCheck) {
 function renderCapturedTrays() {
   const wEl = document.getElementById('capturedByWhite');
   const bEl = document.getElementById('capturedByBlack');
-  const order = { q: 1, r: 2, b: 3, n: 4, p: 5 };
+  const wDiffEl = document.getElementById('whiteMatDiff');
+  const bDiffEl = document.getElementById('blackMatDiff');
+  const order = { q: 1, r: 2, b: 3, n: 4, p: 5, k: 0 };
+  const valMap = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
   const sortFn = (a, b) => (order[a.type] || 9) - (order[b.type] || 9);
+
+  const wScore = capturedByWhite.reduce((sum, p) => sum + (valMap[p.type] || 0), 0);
+  const bScore = capturedByBlack.reduce((sum, p) => sum + (valMap[p.type] || 0), 0);
+  const diff = wScore - bScore;
+
+  if (wDiffEl) wDiffEl.textContent = diff > 0 ? `(+${diff})` : '';
+  if (bDiffEl) bDiffEl.textContent = diff < 0 ? `(+${Math.abs(diff)})` : '';
 
   wEl.innerHTML = [...capturedByWhite].sort(sortFn)
     .map((p) => `<span class="capture-piece-item">${ChessPieces.getPieceSvg(p.color, p.type)}</span>`)
@@ -1936,6 +2293,24 @@ async function onMainSquareClick(sqName) {
     if (turn === 'b' && currentUser.id !== currentRoom.black.id) return;
   }
 
+  // Handle Duck Chess Phase 2: placing the Rubber Duck on an empty square
+  if (eng.variant === 'duck' && eng.duckPhase === 'place_duck') {
+    const legalDuck = eng.legalDuckSquares();
+    if (!legalDuck.includes(sqName)) {
+      showToast('Duck Chess: Bấm vào một ô trống bất kỳ (khác ô Vịt cũ) để đặt Con Vịt!', 'info');
+      return;
+    }
+    selectedSquare = null;
+    selectedDropPiece = null;
+    if (isBotMatch) {
+      const moveObj = eng.move({ placeDuck: sqName });
+      if (moveObj) finishLocalUserMove(moveObj);
+    } else {
+      socket.emit('make_move', { roomId: currentRoom.id, placeDuck: sqName });
+    }
+    return;
+  }
+
   // Handle Crazyhouse pocket drop!
   if (selectedDropPiece && eng.variant === 'crazyhouse') {
     const dropPiece = selectedDropPiece;
@@ -1988,6 +2363,8 @@ async function onMainSquareClick(sqName) {
   if (!legalMoves.length) {
     if (eng.variant === 'antichess' && eng.hasMandatoryCapture()) {
       showToast('Luật Antichess: Bạn BẮT BUỘC phải ăn quân!', 'error');
+    } else if (eng.variant === 'racingkings') {
+      showToast('Luật Đua Vua: Không được phép chiếu tướng!', 'error');
     }
     renderBoard2D(eng.fen());
     return;
@@ -2005,7 +2382,11 @@ async function onMainSquareClick(sqName) {
       renderBoard2D(eng.fen());
       return;
     }
-    animatePieceGlide(fromSq, toSq, pFrom, () => finishLocalUserMove(moveObj));
+    if (is3DMode) {
+      finishLocalUserMove(moveObj);
+    } else {
+      animatePieceGlide(fromSq, toSq, pFrom, () => finishLocalUserMove(moveObj));
+    }
   } else {
     socket.emit('make_move', {
       roomId: currentRoom.id,
@@ -2019,10 +2400,12 @@ async function onMainSquareClick(sqName) {
 
 async function finishLocalUserMove(moveObj) {
   const eng = currentRoom.engine;
-  if (moveObj.color === 'w') {
-    currentRoom.whiteTime = Math.min(86400, currentRoom.whiteTime + (currentRoom.incrementSeconds || 0));
-  } else {
-    currentRoom.blackTime = Math.min(86400, currentRoom.blackTime + (currentRoom.incrementSeconds || 0));
+  if (!moveObj.placeDuck && !(eng.variant === 'duck' && eng.duckPhase === 'place_duck')) {
+    if (moveObj.color === 'w') {
+      currentRoom.whiteTime = Math.min(86400, currentRoom.whiteTime + (currentRoom.incrementSeconds || 0));
+    } else {
+      currentRoom.blackTime = Math.min(86400, currentRoom.blackTime + (currentRoom.incrementSeconds || 0));
+    }
   }
   if (currentRoom.clockMode === 'auto') {
     currentRoom.activeClock = eng.turn();
@@ -2037,8 +2420,16 @@ async function finishLocalUserMove(moveObj) {
 
   currentRoom.fen = eng.fen();
   lastFenTracked = currentRoom.fen;
-  lastMoveSquares = moveObj.drop ? { from: moveObj.to, to: moveObj.to } : { from: moveObj.from, to: moveObj.to };
-  lastMoveFx = { to: moveObj.to, isDrop: Boolean(moveObj.drop), wasCapture: Boolean(moveObj.captured) };
+  lastMoveSquares = moveObj.placeDuck
+    ? { from: moveObj.placeDuck, to: moveObj.placeDuck }
+    : moveObj.drop
+      ? { from: moveObj.to, to: moveObj.to }
+      : { from: moveObj.from, to: moveObj.to };
+  lastMoveFx = {
+    to: moveObj.placeDuck || moveObj.to,
+    isDrop: Boolean(moveObj.drop || moveObj.placeDuck),
+    wasCapture: Boolean(moveObj.captured)
+  };
   const inCheck = eng.inCheck();
 
   matchMovesLog.push({
@@ -2046,6 +2437,7 @@ async function finishLocalUserMove(moveObj) {
     from: moveObj.from,
     to: moveObj.to,
     drop: moveObj.drop || null,
+    placeDuck: moveObj.placeDuck || null,
     color: moveObj.color,
     inCheck,
     fenBefore: moveObj.fenBefore,
@@ -2056,18 +2448,24 @@ async function finishLocalUserMove(moveObj) {
   if (inCheck) flashCheckBanner('checkBanner', 'mainBoardFrame');
   syncRoomUI();
   renderBoard2D(currentRoom.fen);
-  if (moveObj.captured) triggerCaptureBurst(`sq_${moveObj.to}`);
+  if (moveObj.explodedSquares && moveObj.explodedSquares.length) {
+    triggerAtomicExplosion(moveObj.explodedSquares, 'sq_', 'mainBoardFrame');
+  } else if (moveObj.captured) {
+    triggerCaptureBurst(`sq_${moveObj.to}`);
+  }
   renderCapturedTrays();
   renderMoveHistory();
   updateClockBarsUI();
-  if (scene3DInit) rebuild3DPieces(currentRoom.fen);
 
   if (!checkBotGameOver(moveObj.color)) {
-    await requestStockfishBotTurn();
+    // In Duck Chess Phase 2, turn stays with botUserSide until the player places the Duck!
+    if (eng.turn() !== botUserSide) {
+      await requestStockfishBotTurn();
+    }
   }
 }
 
-socket.on('move_made', ({ variant, fen, move, inCheck, pockets, promotedSquares, checksGiven, activeClock, whiteTime, blackTime }) => {
+socket.on('move_made', ({ variant, fen, move, inCheck, pockets, promotedSquares, checksGiven, duckSquare, duckPhase, explodedSquares, activeClock, whiteTime, blackTime }) => {
   const prevFen = currentRoom ? currentRoom.fen : lastFenTracked;
   const pFrom = move ? { color: move.color, type: move.piece } : null;
 
@@ -2076,16 +2474,26 @@ socket.on('move_made', ({ variant, fen, move, inCheck, pockets, promotedSquares,
     currentRoom.activeClock = activeClock;
     if (typeof whiteTime === 'number') currentRoom.whiteTime = whiteTime;
     if (typeof blackTime === 'number') currentRoom.blackTime = blackTime;
+    const stateObj = { variant: variant || currentRoom.variant, fen, pockets, promotedSquares, checksGiven, duckSquare, duckPhase };
     if (!currentRoom.engine) {
-      currentRoom.engine = new ChessVariants.VariantChess(variant || currentRoom.variant || 'standard', { variant, fen, pockets, promotedSquares, checksGiven });
+      currentRoom.engine = new ChessVariants.VariantChess(variant || currentRoom.variant || 'standard', stateObj);
     } else {
-      currentRoom.engine.loadState({ variant: variant || currentRoom.variant, fen, pockets, promotedSquares, checksGiven });
+      currentRoom.engine.loadState(stateObj);
     }
   }
   lastFenTracked = fen;
   if (move) {
-    lastMoveSquares = move.drop ? { from: move.to, to: move.to } : { from: move.from, to: move.to };
-    lastMoveFx = { to: move.to, isDrop: Boolean(move.drop), wasCapture: Boolean(move.captured) };
+    if (explodedSquares && explodedSquares.length) move.explodedSquares = explodedSquares;
+    lastMoveSquares = move.placeDuck
+      ? { from: move.placeDuck, to: move.placeDuck }
+      : move.drop
+        ? { from: move.to, to: move.to }
+        : { from: move.from, to: move.to };
+    lastMoveFx = {
+      to: move.placeDuck || move.to,
+      isDrop: Boolean(move.drop || move.placeDuck),
+      wasCapture: Boolean(move.captured)
+    };
     if (move.captured) {
       if (move.color === 'w') capturedByWhite.push({ color: 'b', type: move.captured });
       else capturedByBlack.push({ color: 'w', type: move.captured });
@@ -2095,6 +2503,7 @@ socket.on('move_made', ({ variant, fen, move, inCheck, pockets, promotedSquares,
       from: move.from,
       to: move.to,
       drop: move.drop || null,
+      placeDuck: move.placeDuck || null,
       color: move.color,
       inCheck,
       fenBefore: prevFen,
@@ -2108,13 +2517,17 @@ socket.on('move_made', ({ variant, fen, move, inCheck, pockets, promotedSquares,
 
     syncRoomUI();
     renderBoard2D(fen);
-    if (move?.captured) triggerCaptureBurst(`sq_${move.to}`);
+    if (explodedSquares && explodedSquares.length) {
+      triggerAtomicExplosion(explodedSquares, 'sq_', 'mainBoardFrame');
+    } else if (move?.captured) {
+      triggerCaptureBurst(`sq_${move.to}`);
+    }
     renderCapturedTrays();
     renderMoveHistory();
     updateClockBarsUI();
-    if (scene3DInit) rebuild3DPieces(fen);
 
-    if ((variant || 'standard') !== 'antichess') {
+    const vKey = variant || currentRoom?.variant || 'standard';
+    if (['standard', 'chess960', 'koth', 'threecheck'].includes(vKey)) {
       const { ok, data: evalRes } = await apiFetch('/api/stockfish/eval', {
         method: 'POST',
         body: { fen, depth: 10 }
@@ -2122,10 +2535,12 @@ socket.on('move_made', ({ variant, fen, move, inCheck, pockets, promotedSquares,
       if (ok && evalRes) {
         updateEvalSidebar(fen, evalRes.centipawns || 0, evalRes.mate, evalRes.engine, evalRes.continuation);
       }
+    } else {
+      updateEvalSidebar(fen, 0, null);
     }
   };
 
-  if (!move || move.drop) {
+  if (!move || move.drop || move.placeDuck || is3DMode) {
     finalizeRemoteMove();
   } else {
     animatePieceGlide(move.from, move.to, pFrom, finalizeRemoteMove);
@@ -2135,35 +2550,29 @@ socket.on('move_made', ({ variant, fen, move, inCheck, pockets, promotedSquares,
 // ==================== BOARD CONTROLS, THEME, 3D & EVAL SIDEBAR ====================
 
 document.getElementById('boardThemeSelect').addEventListener('change', (e) => {
-  currentBoardTheme = e.target.value;
-  const boardEl = document.getElementById('board2DContainer');
-  const learnBoardEl = document.getElementById('learnBoardContainer');
-  ['theme-ocean', 'theme-wood', 'theme-emerald'].forEach((cls) => {
-    boardEl.classList.remove(cls);
-    learnBoardEl.classList.remove(cls);
-  });
-  boardEl.classList.add(`theme-${currentBoardTheme}`);
-  learnBoardEl.classList.add(`theme-${currentBoardTheme}`);
+  applyBoardTheme(e.target.value, true);
 });
 
 document.getElementById('btnFlipBoard').onclick = () => {
   boardFlipped = !boardFlipped;
   renderBoard2D(currentRoom ? currentRoom.fen : lastFenTracked);
   updateClockBarsUI();
+  if (is3DMode && window.Chess3D?.isInitialized()) {
+    window.Chess3D.setCameraPreset(boardFlipped ? 'black' : 'white');
+  }
 };
 
 function updateEvalSidebar(fen, centipawns, mate = null, engineName = null, continuation = '') {
   const matWeights = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
-  const tmp = new Chess(fen);
   let whiteMat = 0;
   let blackMat = 0;
-  for (const row of tmp.board()) {
-    for (const sq of row) {
-      if (sq) {
-        const w = matWeights[sq.type] || 0;
-        if (sq.color === 'w') whiteMat += w;
-        else blackMat += w;
-      }
+  // Parse FEN board placement safely (supports Horde/Atomic/Antichess/Duck without throwing)
+  const placement = String(fen || START_FEN).split(' ')[0] || '';
+  for (const ch of placement) {
+    const low = ch.toLowerCase();
+    if (matWeights[low]) {
+      if (ch === low) blackMat += matWeights[low];
+      else whiteMat += matWeights[low];
     }
   }
   const matDiff = whiteMat - blackMat;
@@ -3007,152 +3416,89 @@ socket.on('receive_chat', (msg) => {
   box.scrollTop = box.scrollHeight;
 });
 
-// ==================== 3D SCULPTED MODE ====================
+// ==================== INTERACTIVE ROTATABLE & PLAYABLE 3D CHESS ====================
 
-function createSculptedPieceMesh(type, color) {
-  const group = new THREE.Group();
-  const isWhite = color === 'w';
-  const mat = new THREE.MeshPhysicalMaterial({
-    color: isWhite ? 0xf1f5f9 : 0x1e293b,
-    roughness: 0.25,
-    metalness: 0.15,
-    clearcoat: 0.65
+function sync3DBoard() {
+  if (!is3DMode || !window.Chess3D || !window.Chess3D.isInitialized()) return;
+  const eng = currentRoom?.engine || new ChessVariants.VariantChess('standard', { variant: 'standard', fen: lastFenTracked });
+  window.Chess3D.sync(eng, {
+    selectedSq: selectedSquare,
+    selectedDrop: selectedDropPiece,
+    lastMove: lastMoveSquares,
+    flipped: boardFlipped
   });
-
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.14, 24), mat);
-  base.position.y = 0.07;
-  group.add(base);
-
-  if (type === 'p') {
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.26, 0.32, 20), mat);
-    body.position.y = 0.26;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.18, 20, 20), mat);
-    head.position.y = 0.52;
-    group.add(body, head);
-  } else if (type === 'r') {
-    const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.56, 20), mat);
-    tower.position.y = 0.38;
-    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.14, 8), mat);
-    crown.position.y = 0.7;
-    group.add(tower, crown);
-  } else if (type === 'n') {
-    const neck = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.45, 0.36), mat);
-    neck.position.set(0, 0.36, 0.04);
-    neck.rotation.x = 0.35;
-    const snout = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.2, 0.35), mat);
-    snout.position.set(0, 0.55, 0.16);
-    group.add(neck, snout);
-  } else if (type === 'b') {
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.68, 24), mat);
-    cone.position.y = 0.45;
-    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.09, 16, 16), mat);
-    tip.position.y = 0.84;
-    group.add(cone, tip);
-  } else if (type === 'q') {
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.3, 0.72, 24), mat);
-    body.position.y = 0.48;
-    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.15, 20, 20), mat);
-    orb.position.y = 0.92;
-    group.add(body, orb);
-  } else if (type === 'k') {
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.32, 0.82, 24), mat);
-    body.position.y = 0.52;
-    const vBar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.26, 0.08), mat);
-    vBar.position.y = 1.04;
-    const hBar = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 0.08), mat);
-    hBar.position.y = 1.07;
-    group.add(body, vBar, hBar);
-  }
-  return group;
-}
-
-function rebuild3DPieces(fen) {
-  if (!pieces3DGroup) return;
-  while (pieces3DGroup.children.length > 0) {
-    pieces3DGroup.remove(pieces3DGroup.children[0]);
-  }
-  const tmp = new Chess(fen);
-  const b = tmp.board();
-  for (let r = 0; r < 8; r++) {
-    for (let c = 0; c < 8; c++) {
-      const sq = b[r][c];
-      if (sq) {
-        const mesh = createSculptedPieceMesh(sq.type, sq.color);
-        mesh.position.set(c - 3.5, 0.12, r - 3.5);
-        pieces3DGroup.add(mesh);
-      }
-    }
-  }
 }
 
 document.getElementById('btnMode2D').onclick = () => {
+  is3DMode = false;
   document.getElementById('board2DContainer').style.display = 'grid';
   document.getElementById('board3DContainer').style.display = 'none';
+  const ctrl3d = document.getElementById('board3DControls');
+  if (ctrl3d) ctrl3d.style.display = 'none';
   document.getElementById('btnMode2D').classList.add('active');
   document.getElementById('btnMode3D').classList.remove('active');
   renderBoard2D(currentRoom ? currentRoom.fen : lastFenTracked);
 };
 
 document.getElementById('btnMode3D').onclick = () => {
+  if (typeof THREE === 'undefined' || !window.Chess3D) {
+    showToast('Trình duyệt chưa tải được thư viện Three.js 3D.', 'error');
+    return;
+  }
+  is3DMode = true;
   document.getElementById('board2DContainer').style.display = 'none';
-  const box = document.getElementById('board3DContainer');
-  box.style.display = 'block';
+  document.getElementById('board3DContainer').style.display = 'block';
+  const ctrl3d = document.getElementById('board3DControls');
+  if (ctrl3d) ctrl3d.style.display = 'flex';
   document.getElementById('btnMode3D').classList.add('active');
   document.getElementById('btnMode2D').classList.remove('active');
 
-  if (!scene3DInit && typeof THREE !== 'undefined') {
-    scene3DInit = true;
-    const size = box.clientWidth || 480;
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setSize(size, size);
-    box.appendChild(renderer.domElement);
-
-    const dirLight = new THREE.DirectionalLight(0xe0f2fe, 1.5);
-    dirLight.position.set(6, 11, 7);
-    scene.add(dirLight);
-    scene.add(new THREE.AmbientLight(0x94a3b8, 0.95));
-
-    const frame = new THREE.Mesh(
-      new THREE.BoxGeometry(8.6, 0.22, 8.6),
-      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4 })
-    );
-    frame.position.y = -0.05;
-    scene.add(frame);
-
-    for (let x = 0; x < 8; x++) {
-      for (let z = 0; z < 8; z++) {
-        const sqMesh = new THREE.Mesh(
-          new THREE.BoxGeometry(0.98, 0.14, 0.98),
-          new THREE.MeshPhysicalMaterial({
-            color: (x + z) % 2 === 0 ? 0xdce8f5 : 0x4a74a5,
-            roughness: 0.22
-          })
-        );
-        sqMesh.position.set(x - 3.5, 0.06, z - 3.5);
-        scene.add(sqMesh);
-      }
-    }
-
-    pieces3DGroup = new THREE.Group();
-    scene.add(pieces3DGroup);
-    rebuild3DPieces(currentRoom ? currentRoom.fen : lastFenTracked);
-
-    camera.position.set(0, 7.8, 7.8);
-    camera.lookAt(0, 0.2, 0);
-
-    function animate3D() {
-      requestAnimationFrame(animate3D);
-      renderer.render(scene, camera);
-    }
-    animate3D();
+  if (!window.Chess3D.isInitialized()) {
+    window.Chess3D.init('board3DContainer', (sqName) => onMainSquareClick(sqName));
+    window.Chess3D.setThemes(currentBoardTheme, currentPieceTheme, currentUiTheme);
+    window.Chess3D.setCameraPreset(boardFlipped ? 'black' : 'white');
   } else {
-    rebuild3DPieces(currentRoom ? currentRoom.fen : lastFenTracked);
+    window.Chess3D.resize();
   }
+  sync3DBoard();
 };
+
+document.querySelectorAll('.cam3d-btn').forEach((btn) => {
+  btn.onclick = () => {
+    const preset = btn.dataset.cam3d;
+    if (window.Chess3D?.isInitialized()) {
+      window.Chess3D.setCameraPreset(preset);
+    }
+  };
+});
+
+document.querySelectorAll('.ui-theme-btn').forEach((btn) => {
+  btn.onclick = () => {
+    applyUiTheme(btn.dataset.uiTheme, true);
+    playChessSound('notify');
+  };
+});
+
+const pieceThemeSel = document.getElementById('pieceThemeSelect');
+if (pieceThemeSel) {
+  pieceThemeSel.addEventListener('change', (e) => {
+    applyPieceTheme(e.target.value, true);
+    playChessSound('move');
+  });
+}
+
+const botEloSliderEl = document.getElementById('botEloSlider');
+if (botEloSliderEl) {
+  botEloSliderEl.addEventListener('input', updateBotEloReadout);
+}
 
 // ==================== BOOT ====================
 
+applyUiTheme(currentUiTheme, false);
+applyBoardTheme(currentBoardTheme, false);
+window.ChessPieces?.setPieceTheme(currentPieceTheme);
+if (pieceThemeSel) pieceThemeSel.value = currentPieceTheme;
+updateBotEloReadout();
 initStaticSvgs();
+loadPublicAdSenseConfig();
 checkRememberedSession();

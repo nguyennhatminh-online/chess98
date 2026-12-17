@@ -770,19 +770,36 @@
       pockets: data.pockets,
       promotedSquares: data.promotedSquares,
       checksGiven: data.checksGiven,
+      duckSquare: data.duckSquare,
+      duckPhase: data.duckPhase,
       mustCapture: data.mustCapture,
       whiteTime: data.whiteTime,
       blackTime: data.blackTime,
       movesHistory: data.movesHistory
     });
     vidDuelEngine = new ChessVariants.VariantChess(data.variant || activeVideoRoom.duel.variant, data);
-    vidDuelLastMove = data.move ? (data.move.drop ? { from: data.move.to, to: data.move.to } : { from: data.move.from, to: data.move.to }) : null;
-    vidDuelMoveFx = data.move ? { to: data.move.to, isDrop: Boolean(data.move.drop), wasCapture: Boolean(data.move.captured) } : null;
+    if (data.move && data.explodedSquares && data.explodedSquares.length) {
+      data.move.explodedSquares = data.explodedSquares;
+    }
+    vidDuelLastMove = data.move
+      ? (data.move.placeDuck
+        ? { from: data.move.placeDuck, to: data.move.placeDuck }
+        : data.move.drop
+          ? { from: data.move.to, to: data.move.to }
+          : { from: data.move.from, to: data.move.to })
+      : null;
+    vidDuelMoveFx = data.move
+      ? { to: data.move.placeDuck || data.move.to, isDrop: Boolean(data.move.drop || data.move.placeDuck), wasCapture: Boolean(data.move.captured) }
+      : null;
 
     playMoveAudio(data.move, Boolean(data.inCheck));
     if (data.inCheck) flashCheckBanner('videoDuelCheckBanner', 'videoDuelBoardFrame');
     renderVideoDuelArea();
-    if (data.move?.captured) triggerCaptureBurst(`vdsq_${data.move.to}`);
+    if (data.explodedSquares && data.explodedSquares.length) {
+      triggerAtomicExplosion(data.explodedSquares, 'vdsq_', 'videoDuelBoardFrame');
+    } else if (data.move?.captured) {
+      triggerCaptureBurst(`vdsq_${data.move.to}`);
+    }
   });
 
   socket.on('video_duel_clock', ({ videoRoomId, whiteTime, blackTime }) => {
@@ -1105,9 +1122,12 @@
 
     const turnName = vidDuelEngine.turn() === 'w' ? duel.white.username : duel.black.username;
     statusEl.className = 'learn-feedback';
+    const duckTip = vidDuelEngine.variant === 'duck' && vidDuelEngine.duckPhase === 'place_duck'
+      ? ' · BƯỚC 2: Bấm ô trống để đặt Con Vịt!'
+      : '';
     statusEl.textContent = duel.ended
       ? 'Trận đấu camera đã kết thúc — nhấn "Bắt đầu Đấu Camera" để đấu ván mới!'
-      : `Lượt đi của ${turnName} (${vidDuelEngine.turn() === 'w' ? 'Trắng' : 'Đen'})${vidDuelEngine.hasMandatoryCapture() ? ' · BẮT BUỘC ĂN QUÂN!' : ''}`;
+      : `Lượt đi của ${turnName} (${vidDuelEngine.turn() === 'w' ? 'Trắng' : 'Đen'})${vidDuelEngine.hasMandatoryCapture() ? ' · BẮT BUỘC ĂN QUÂN!' : ''}${duckTip}`;
 
     renderChessBoardTo('videoDuelBoardContainer', vidDuelEngine.fen(), {
       flipped,
@@ -1140,6 +1160,15 @@
     if (!activeVideoRoom?.duel || activeVideoRoom.duel.ended || !vidDuelEngine) return;
     const myColor = getVideoDuelMyColor();
     if (!myColor || vidDuelEngine.turn() !== myColor) return;
+
+    if (vidDuelEngine.variant === 'duck' && vidDuelEngine.duckPhase === 'place_duck') {
+      if (vidDuelEngine.legalDuckSquares().includes(sqName)) {
+        socket.emit('video_duel_move', { videoRoomId: activeVideoRoom.id, placeDuck: sqName });
+      } else {
+        showToast('Duck Chess: Bấm vào một ô trống để đặt Con Vịt!', 'info');
+      }
+      return;
+    }
 
     if (vidDuelSelectedDrop && vidDuelEngine.variant === 'crazyhouse') {
       const dropPiece = vidDuelSelectedDrop;

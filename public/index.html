@@ -27,12 +27,18 @@
           <span class="brand-emblem" id="authBrandEmblem"></span>
           <span class="brand-wordmark">chess<span>98</span></span>
         </div>
-        <select id="langSelectAuth" class="input-field compact" aria-label="Ngôn ngữ">
-          <option value="vi">Tiếng Việt</option>
-          <option value="en">English</option>
-          <option value="th">ไทย</option>
-          <option value="ja">日本語</option>
-        </select>
+        <div class="auth-header-controls">
+          <div class="segmented-mini" role="group" aria-label="Chế độ giao diện">
+            <button type="button" class="seg-mini-btn ui-theme-btn active" data-ui-theme="liquid">Liquid Glass</button>
+            <button type="button" class="seg-mini-btn ui-theme-btn" data-ui-theme="win98">98 Mode</button>
+          </div>
+          <select id="langSelectAuth" class="input-field compact" aria-label="Ngôn ngữ">
+            <option value="vi">Tiếng Việt</option>
+            <option value="en">English</option>
+            <option value="th">ไทย</option>
+            <option value="ja">日本語</option>
+          </select>
+        </div>
       </div>
 
       <div class="auth-body">
@@ -90,7 +96,7 @@
         </form>
 
         <div class="oauth-divider">
-          <span data-i18n="or_continue_with">Hoặc đăng nhập / đăng ký nhanh qua</span>
+          <span data-i18n="or_continue_with">Đăng nhập nhanh qua Firebase (Google / Apple / Facebook)</span>
         </div>
 
         <div class="oauth-grid">
@@ -118,6 +124,10 @@
             <span>Facebook</span>
           </button>
         </div>
+
+        <button type="button" id="btnGuestPlay" class="btn secondary full-width guest-play-btn">
+          Chơi ngay với tư cách Khách (Guest)
+        </button>
 
         <div id="oauthHintBox" class="oauth-hint-box" style="display: none;"></div>
       </div>
@@ -173,14 +183,18 @@
           <div class="panel-body">
             <div class="section-block">
               <div class="form-group">
-                <label for="roomVariantSelect">Biến thể cờ (6 chế độ)</label>
+                <label for="roomVariantSelect">Biến thể cờ (Toàn bộ Lichess + Duck)</label>
                 <select id="roomVariantSelect" class="input-field">
                   <option value="standard">Cờ Vua Cổ Điển (Standard)</option>
                   <option value="chess960">Chess960 (Fischer Random)</option>
-                  <option value="crazyhouse">Crazyhouse (Thả quân đã ăn)</option>
+                  <option value="crazyhouse">Crazyhouse (Thả quân dự bị)</option>
                   <option value="antichess">Antichess (Bắt buộc ăn hết)</option>
+                  <option value="atomic">Atomic Chess (Cờ Nguyên Tử)</option>
+                  <option value="horde">Horde (36 Tốt đấu quân)</option>
                   <option value="koth">Vua Lên Đồi (King of the Hill)</option>
+                  <option value="racingkings">Đua Vua (Racing Kings)</option>
                   <option value="threecheck">Chiếu Tướng 3 Lần (Three-Check)</option>
+                  <option value="duck">Duck Chess (Cờ Con Vịt)</option>
                 </select>
               </div>
 
@@ -238,28 +252,35 @@
                   <option value="chess960">Chess960 (Fischer Random)</option>
                   <option value="crazyhouse">Crazyhouse (Thả quân)</option>
                   <option value="antichess">Antichess (Cờ Ăn Hết)</option>
+                  <option value="atomic">Atomic Chess (Cờ Nguyên Tử)</option>
+                  <option value="horde">Horde (36 Tốt đấu quân)</option>
                   <option value="koth">Vua Lên Đồi (King of the Hill)</option>
+                  <option value="racingkings">Đua Vua (Racing Kings)</option>
                   <option value="threecheck">Chiếu Tướng 3 Lần (Three-Check)</option>
+                  <option value="duck">Duck Chess (Cờ Con Vịt)</option>
                 </select>
               </div>
-              <div class="form-row-2">
-                <div class="form-group">
-                  <label for="botDepthSelect">Độ sâu Stockfish</label>
-                  <select id="botDepthSelect" class="input-field">
-                    <option value="4">Cơ bản (Depth 4)</option>
-                    <option value="8">Trung cấp (Depth 8)</option>
-                    <option value="12" selected>Kiện tướng (Depth 12)</option>
-                    <option value="15">Đại kiện tướng (Depth 15)</option>
-                  </select>
+              <div class="form-group elo-slider-group">
+                <div class="elo-slider-header">
+                  <label for="botEloSlider">Sức mạnh Elo Bot</label>
+                  <span id="botEloReadout" class="elo-slider-value mono-num">1400 ELO · Trung cấp</span>
                 </div>
-                <div class="form-group">
-                  <label for="botSideSelect">Cầm quân</label>
-                  <select id="botSideSelect" class="input-field">
-                    <option value="w">Quân Trắng</option>
-                    <option value="b">Quân Đen</option>
-                    <option value="random">Ngẫu nhiên</option>
-                  </select>
+                <input type="range" id="botEloSlider" class="elo-range-slider" min="400" max="3200" step="50" value="1400" />
+                <div class="elo-slider-ticks mono-num">
+                  <span>400</span>
+                  <span>1200</span>
+                  <span>2000</span>
+                  <span>2800</span>
+                  <span>3200</span>
                 </div>
+              </div>
+              <div class="form-group">
+                <label for="botSideSelect">Cầm quân</label>
+                <select id="botSideSelect" class="input-field">
+                  <option value="w">Quân Trắng</option>
+                  <option value="b">Quân Đen</option>
+                  <option value="random">Ngẫu nhiên</option>
+                </select>
               </div>
               <button id="btnPlayStockfish" type="button" class="btn secondary full-width">Bắt đầu đấu máy</button>
             </div>
@@ -284,10 +305,22 @@
               <span id="engineStatusMeta" class="muted-meta">Stockfish API sẵn sàng</span>
             </div>
             <div class="toolbar-group">
+              <div class="segmented-mini" role="group" aria-label="Giao diện 98 hoặc Liquid Glass">
+                <button type="button" class="seg-mini-btn ui-theme-btn active" data-ui-theme="liquid">Liquid Glass</button>
+                <button type="button" class="seg-mini-btn ui-theme-btn" data-ui-theme="win98">98 Mode</button>
+              </div>
+              <select id="pieceThemeSelect" class="input-field compact" aria-label="Chủ đề quân cờ">
+                <option value="staunton">Quân: Staunton</option>
+                <option value="royal_gold">Quân: Hoàng Gia</option>
+                <option value="neon_glass">Quân: Pha Lê Glass</option>
+                <option value="retro_98">Quân: Retro 98</option>
+                <option value="wood_carved">Quân: Gỗ Thủ Công</option>
+                <option value="minimal_neo">Quân: Neo Lichess</option>
+              </select>
               <select id="boardThemeSelect" class="input-field compact" aria-label="Giao diện bàn cờ">
-                <option value="ocean">Đại dương</option>
-                <option value="wood">Gỗ cổ điển</option>
-                <option value="emerald">Giải đấu xanh</option>
+                <option value="ocean">Bàn: Đại dương</option>
+                <option value="wood">Bàn: Gỗ cổ điển</option>
+                <option value="emerald">Bàn: Giải đấu xanh</option>
               </select>
               <button id="btnFlipBoard" type="button" class="btn ghost compact">Xoay bàn</button>
               <div class="segmented-mini">
@@ -336,6 +369,17 @@
               </div>
             </div>
 
+            <!-- Interactive 3D Camera Controls (visible in 3D mode) -->
+            <div id="board3DControls" class="controls-3d-bar" style="display: none;">
+              <span class="muted-meta">Kéo chuột để xoay 360° · Cuộn để thu phóng · Bấm quân để đi</span>
+              <div class="toolbar-group">
+                <button type="button" class="btn ghost compact cam3d-btn" data-cam3d="white">Góc Trắng</button>
+                <button type="button" class="btn ghost compact cam3d-btn" data-cam3d="black">Góc Đen</button>
+                <button type="button" class="btn ghost compact cam3d-btn" data-cam3d="top">Nhìn từ trên</button>
+                <button type="button" class="btn ghost compact cam3d-btn" data-cam3d="side">Góc nghiêng</button>
+              </div>
+            </div>
+
             <!-- Crazyhouse Bottom Reserve Pocket -->
             <div id="bottomPocketBar" class="crazyhouse-pocket" style="display: none;"></div>
 
@@ -348,14 +392,15 @@
               <div id="bottomClock" class="clock-readout mono-num">10:00</div>
             </div>
 
-            <!-- Captured Pieces Tray (Real SVG pieces) -->
+            <!-- Captured Pieces Tray (Ngăn đựng quân bị ăn) -->
             <div id="captureTray" class="capture-tray">
+              <div class="capture-tray-title">Ngăn đựng quân bị ăn</div>
               <div class="capture-row">
-                <span class="capture-label">Quân Trắng đã ăn</span>
+                <span class="capture-label">Trắng ăn được <b id="whiteMatDiff" class="mat-diff mono-num"></b></span>
                 <div id="capturedByWhite" class="capture-pieces"></div>
               </div>
               <div class="capture-row">
-                <span class="capture-label">Quân Đen đã ăn</span>
+                <span class="capture-label">Đen ăn được <b id="blackMatDiff" class="mat-diff mono-num"></b></span>
                 <div id="capturedByBlack" class="capture-pieces"></div>
               </div>
             </div>
@@ -418,6 +463,19 @@
               </div>
               <div id="analysisMovesList" class="analysis-feed">
                 <p class="empty-state">Nhấn "Phân tích Stockfish" sau khi đi cờ để đánh giá chất lượng từng nước đi.</p>
+              </div>
+            </div>
+
+            <div class="hairline-divider"></div>
+
+            <!-- Direct Google AdSense Unit + ads.txt verification -->
+            <div id="adsenseSlotContainer" class="adsense-slot-box">
+              <div class="adsense-slot-head">
+                <span class="muted-meta">Quảng cáo Google AdSense</span>
+                <a href="/ads.txt" target="_blank" rel="noopener noreferrer" class="muted-link mono-num">ads.txt</a>
+              </div>
+              <div id="adsenseUnitMount" class="adsense-unit-mount">
+                <span class="muted-meta">Khu vực hiển thị AdSense trực tiếp (cấu hình ADSENSE_PUBLISHER_ID để kích hoạt).</span>
               </div>
             </div>
           </div>
@@ -530,8 +588,12 @@
                     <option value="chess960">Chess960</option>
                     <option value="crazyhouse">Crazyhouse</option>
                     <option value="antichess">Antichess</option>
+                    <option value="atomic">Atomic Chess</option>
+                    <option value="horde">Horde (36 Tốt)</option>
                     <option value="koth">Vua lên đồi</option>
+                    <option value="racingkings">Đua Vua</option>
                     <option value="threecheck">Chiếu 3 lần</option>
+                    <option value="duck">Duck Chess</option>
                   </select>
                 </div>
               </div>
@@ -866,6 +928,8 @@
   <script src="pieces.js"></script>
   <script src="variantEngine.js"></script>
   <script src="learnData.js"></script>
+  <script src="chess3d.js"></script>
+  <script type="module" src="firebaseClient.js"></script>
   <script src="app.js"></script>
   <script src="videoStudio.js"></script>
 </body>

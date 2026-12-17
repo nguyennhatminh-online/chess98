@@ -1,5 +1,6 @@
 const express = require('express');
 const http = require('http');
+const fs = require('fs');
 const crypto = require('node:crypto');
 const path = require('path');
 const { Server } = require('socket.io');
@@ -38,6 +39,46 @@ app.set('trust proxy', 1);
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
+
+// Serve Firebase client config JSON & Direct AdSense ads.txt
+const FIREBASE_CONFIG_PATH = path.join(__dirname, 'firebase-applet-config.json');
+function readFirebaseClientConfig() {
+  try {
+    if (fs.existsSync(FIREBASE_CONFIG_PATH)) {
+      return JSON.parse(fs.readFileSync(FIREBASE_CONFIG_PATH, 'utf8'));
+    }
+  } catch {}
+  return null;
+}
+
+app.get('/firebase-applet-config.json', (_req, res) => {
+  const cfg = readFirebaseClientConfig();
+  if (!cfg) return res.status(404).json({ error: 'Firebase config not found' });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(cfg);
+});
+
+app.get('/ads.txt', (_req, res) => {
+  const pubId = String(process.env.ADSENSE_PUBLISHER_ID || 'pub-0000000000000000').trim();
+  const normalizedPub = pubId.startsWith('ca-') ? pubId.slice(3) : pubId;
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.send(`google.com, ${normalizedPub}, DIRECT, f08c47fec0942fa0\n`);
+});
+
+app.get('/api/config/public', (_req, res) => {
+  const pubId = String(process.env.ADSENSE_PUBLISHER_ID || '').trim();
+  const normalizedPub = pubId ? (pubId.startsWith('ca-') ? pubId : `ca-${pubId}`) : '';
+  const slotId = String(process.env.ADSENSE_SLOT_ID || '').trim();
+  const fbCfg = readFirebaseClientConfig();
+  res.json({
+    firebaseConfigured: Boolean(fbCfg && fbCfg.projectId && fbCfg.apiKey),
+    firebaseProjectId: fbCfg?.projectId || null,
+    adsenseClient: normalizedPub,
+    adsenseSlot: slotId,
+    adsTxtUrl: '/ads.txt'
+  });
+});
+
 app.use(express.static(path.join(__dirname, 'public')));
 
 const REMEMBER_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -74,6 +115,7 @@ function sanitizeUser(u) {
     username: u.username,
     email: u.email || null,
     oauthProvider: u.oauth_provider || null,
+    isGuest: u.oauth_provider === 'guest',
     hasPassword: Boolean(u.password_hash),
     dob: u.dob || '2000-01-01',
     gender: u.gender || 'other',
@@ -334,6 +376,110 @@ app.post('/api/auth/logout', requireSafeOrigin, async (req, res) => {
   }
   res.clearCookie(SESSION_COOKIE_NAME, BASE_COOKIE_OPTIONS);
   res.json({ ok: true });
+});
+
+// Cryptographic verification of Firebase Auth ID Tokens (RS256 against Google x509 public certs)
+let cachedFirebaseCerts = { certs: null, expiresAt: 0 };
+
+async function getFirebasePublicCerts() {
+  if (cachedFirebaseCerts.certs && Date.now() < cachedFirebaseCerts.expiresAt) {
+    return cachedFirebaseCerts.certs;
+  }
+  const resp = await fetch('https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com');
+  if (!resp.ok) throw new Error('Không thể tải khoá xác thực Firebase từ Google.');
+  const cc = resp.headers.get('cache-control') || '';
+  const match = cc.match(/max-age=(\d+)/i);
+  const maxAgeMs = match ? Number(match[1]) * 1000 : 3600 * 1000;
+  const certs = await resp.json();
+  cachedFirebaseCerts = { certs, expiresAt: Date.now() + Math.max(60000, maxAgeMs) };
+  return certs;
+}
+
+async function verifyFirebaseIdToken(idToken) {
+  const fbCfg = readFirebaseClientConfig();
+  if (!fbCfg || !fbCfg.projectId) {
+    throw new Error('Firebase chưa được cấu hình trên máy chủ.');
+  }
+  const parts = String(idToken || '').split('.');
+  if (parts.length !== 3) throw new Error('Firebase ID token không hợp lệ.');
+
+  const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+  const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+  if (header.alg !== 'RS256' || !header.kid) {
+    throw new Error('Thuật toán ký Firebase token không hợp lệ.');
+  }
+
+  const certs = await getFirebasePublicCerts();
+  const certPem = certs[header.kid];
+  if (!certPem) {
+    throw new Error('Không tìm thấy chứng chỉ công khai khớp với Firebase token.');
+  }
+
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${parts[0]}.${parts[1]}`);
+  verifier.end();
+  const sigBuf = Buffer.from(parts[2], 'base64url');
+  if (!verifier.verify(certPem, sigBuf)) {
+    throw new Error('Chữ ký Firebase ID token không hợp lệ.');
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (payload.aud !== fbCfg.projectId) throw new Error('Firebase token audience không khớp.');
+  if (payload.iss !== `https://securetoken.google.com/${fbCfg.projectId}`) throw new Error('Firebase token issuer không khớp.');
+  if (!payload.sub || typeof payload.sub !== 'string') throw new Error('Firebase token thiếu UID.');
+  if (!payload.exp || payload.exp <= nowSec) throw new Error('Firebase token đã hết hạn.');
+  return payload;
+}
+
+app.post('/api/auth/firebase', requireSafeOrigin, async (req, res) => {
+  try {
+    const authHeader = String(req.headers.authorization || '');
+    const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!idToken) {
+      return res.status(401).json({ error: 'Thiếu Firebase ID token.' });
+    }
+    const decoded = await verifyFirebaseIdToken(idToken);
+    const body = req.body || {};
+    const signInProvider = decoded.firebase?.sign_in_provider || '';
+    const providerMap = {
+      'google.com': 'google',
+      'facebook.com': 'facebook',
+      'apple.com': 'apple'
+    };
+    const requestedProvider = ['google', 'facebook', 'apple'].includes(body.provider) ? body.provider : 'google';
+    const provider = providerMap[signInProvider] || requestedProvider;
+
+    const displayName = decoded.name || body.displayName || (decoded.email ? decoded.email.split('@')[0] : `${provider}_player`);
+    const email = decoded.email || body.email || null;
+
+    const user = await findOrCreateOAuthUser(provider, `fb_${decoded.sub}`, displayName, email);
+    await createSessionForUser(res, user.id, body.remember !== false);
+    res.json(user);
+  } catch (err) {
+    console.error('Firebase Auth verify error:', err);
+    res.status(401).json({ error: err.message || 'Xác thực Firebase thất bại.' });
+  }
+});
+
+// Guest Mode Instant Play
+app.post('/api/auth/guest', requireSafeOrigin, async (req, res) => {
+  try {
+    const rawAlias = String(req.body?.nickname || '').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 12);
+    const baseName = rawAlias ? `Guest_${rawAlias}` : `Guest_${Math.floor(1000 + Math.random() * 9000)}`;
+    const username = await generateUniqueUsername(baseName);
+    const guestOauthId = `guest_${crypto.randomBytes(8).toString('hex')}`;
+    const inserted = await dbRun(
+      `INSERT INTO users (username, password_hash, email, oauth_provider, oauth_id, dob, gender, nationality, avatar, elo)
+       VALUES (?, NULL, NULL, 'guest', ?, '2000-01-01', 'other', 'VN', 'pawn', 1200)`,
+      [username, guestOauthId]
+    );
+    const created = await dbGet(`SELECT * FROM users WHERE id = ?`, [inserted.lastID]);
+    await createSessionForUser(res, created.id, false);
+    res.json(sanitizeUser(created));
+  } catch (err) {
+    console.error('Guest login error:', err);
+    res.status(500).json({ error: 'Không thể khởi tạo phiên Khách (Guest).' });
+  }
 });
 
 // Delete own account after strict password verification
@@ -1442,6 +1588,9 @@ function serializeRoom(room) {
     promotedSquares: vState.promotedSquares,
     checksGiven: vState.checksGiven,
     mustCapture: vState.mustCapture,
+    duckSquare: vState.duckSquare || null,
+    duckPhase: vState.duckPhase || 'move',
+    explodedSquares: vState.explodedSquares || [],
     white: room.white,
     black: room.black,
     fen: vState.fen,
@@ -1755,7 +1904,7 @@ io.on('connection', (socket) => {
     io.emit('rooms_update', getPublicRooms());
   });
 
-  socket.on('make_move', ({ roomId, from, to, promotion, drop }) => {
+  socket.on('make_move', ({ roomId, from, to, promotion, drop, placeDuck }) => {
     const room = rooms.get(roomId);
     if (!room || room.ended || !room.white || !room.black) return;
 
@@ -1765,19 +1914,24 @@ io.on('connection', (socket) => {
     }
 
     try {
-      const move = room.engine.move({ from, to, promotion: promotion || 'q', drop });
+      const move = room.engine.move({ from, to, promotion: promotion || 'q', drop, placeDuck });
       if (!move) return;
 
-      if (turn === 'w') {
-        room.whiteTime = Math.min(86400, room.whiteTime + room.incrementSeconds);
-      } else {
-        room.blackTime = Math.min(86400, room.blackTime + room.incrementSeconds);
+      const turnChanged = room.engine.turn() !== turn;
+      if (turnChanged) {
+        if (turn === 'w') {
+          room.whiteTime = Math.min(86400, room.whiteTime + room.incrementSeconds);
+        } else {
+          room.blackTime = Math.min(86400, room.blackTime + room.incrementSeconds);
+        }
       }
 
       if (room.clockMode === 'auto') {
         room.activeClock = room.engine.turn();
-        if (room.activeClock === 'w') room.whiteDelayLeft = room.delaySeconds;
-        else room.blackDelayLeft = room.delaySeconds;
+        if (turnChanged) {
+          if (room.activeClock === 'w') room.whiteDelayLeft = room.delaySeconds;
+          else room.blackDelayLeft = room.delaySeconds;
+        }
       }
 
       room.drawOfferBy = null;
@@ -1789,6 +1943,7 @@ io.on('connection', (socket) => {
         from: move.from,
         to: move.to,
         drop: move.drop || null,
+        placeDuck: move.placeDuck || null,
         color: move.color,
         piece: move.piece,
         captured: move.captured || null,
@@ -1809,6 +1964,9 @@ io.on('connection', (socket) => {
         promotedSquares: vState.promotedSquares,
         checksGiven: vState.checksGiven,
         mustCapture: vState.mustCapture,
+        duckSquare: vState.duckSquare || null,
+        duckPhase: vState.duckPhase || 'move',
+        explodedSquares: vState.explodedSquares || [],
         isCheckmate: overStatus.over && overStatus.winnerColor !== 'draw',
         activeClock: room.activeClock,
         whiteTime: room.whiteTime,
@@ -2130,7 +2288,7 @@ io.on('connection', (socket) => {
     io.to(`video_${videoRoomId}`).emit('toast_msg', `Bắt đầu đấu trực tiếp Camera (${VARIANT_META[cleanVariant].short}): ${list[0].username} vs ${list[1].username}!`);
   });
 
-  socket.on('video_duel_move', ({ videoRoomId, from, to, promotion, drop }) => {
+  socket.on('video_duel_move', ({ videoRoomId, from, to, promotion, drop, placeDuck }) => {
     const vr = videoRooms.get(videoRoomId);
     if (!vr || !vr.duel || vr.duel.ended) return;
     const turn = vr.duel.engine.turn();
@@ -2138,11 +2296,13 @@ io.on('connection', (socket) => {
       return;
     }
 
-    const move = vr.duel.engine.move({ from, to, promotion: promotion || 'q', drop });
+    const move = vr.duel.engine.move({ from, to, promotion: promotion || 'q', drop, placeDuck });
     if (!move) return;
 
-    if (turn === 'w') vr.duel.whiteTime = Math.min(3600, vr.duel.whiteTime + vr.duel.incrementSeconds);
-    else vr.duel.blackTime = Math.min(3600, vr.duel.blackTime + vr.duel.incrementSeconds);
+    if (vr.duel.engine.turn() !== turn) {
+      if (turn === 'w') vr.duel.whiteTime = Math.min(3600, vr.duel.whiteTime + vr.duel.incrementSeconds);
+      else vr.duel.blackTime = Math.min(3600, vr.duel.blackTime + vr.duel.incrementSeconds);
+    }
 
     const vState = vr.duel.engine.serializeState();
     vr.duel.movesHistory.push({
